@@ -223,7 +223,9 @@ export function ContractWorkspace({
             <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
               {office.incumbentName && (
                 <span>
-                  Current Officeholder:{" "}
+                  {office.officeType === "president"
+                    ? `${office.electionYear || 2024} State Winner: `
+                    : "Current Officeholder: "}
                   <strong className="text-slate-100">{office.incumbentName}</strong>
                   {office.incumbentParty ? ` (${office.incumbentParty})` : ""}
                 </span>

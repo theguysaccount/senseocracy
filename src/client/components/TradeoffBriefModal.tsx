@@ -299,8 +299,8 @@ export function TradeoffBriefModal({
               Previous Card
             </button>
           ) : (
-            <span className="font-mono-num text-[11px] text-slate-500">
-              Statutory Authority: {demand.statutoryAuthority.slice(0, 48)}
+            <span className="min-w-0 truncate font-mono-num text-[11px] text-slate-500">
+              Authority: {demand.statutoryAuthority}
             </span>
           )}
 
@@ -308,7 +308,7 @@ export function TradeoffBriefModal({
             <button
               type="button"
               onClick={() => setStep((s) => (s === 1 ? 2 : 3))}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-4 py-2 font-display text-xs font-bold text-slate-950 transition hover:bg-white cursor-pointer"
+              className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-4 py-2 font-display text-xs font-bold text-slate-950 transition hover:bg-white cursor-pointer"
             >
               Next: {step === 1 ? "Steelman Tradeoff" : "Jurisdiction Check"}
               <ArrowRight className="h-3.5 w-3.5" />

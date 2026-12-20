@@ -676,7 +676,12 @@ app.post("/api/power-map", async (c) => {
   if (sldl && stateHouseKey) {
     const cRow = contestMap.get(stateHouseKey);
     const legs = stateHouseLegs.results || [];
-    const primaryLeg = legs[0] || null;
+    const matchedLeg =
+      (cRow?.winner_name
+        ? legs.find((l) =>
+            l.name.toLowerCase().includes(cRow.winner_name.split(/\s+/).pop()?.toLowerCase() || "__")
+          )
+        : null) || (cRow ? null : legs[0] || null);
     rawOffices.push({
       officeKey: stateHouseKey,
       tier: "state",
@@ -686,9 +691,9 @@ app.post("/api/power-map", async (c) => {
       jurisdictionName: `${location.stateName} State House District ${sldl}`,
       officeLabel: cRow ? cRow.office_label : `${location.stateName} State House — District ${sldl}`,
       incumbentName: cRow?.winner_name || (legs.length > 0 ? legs.map((l) => l.name).join(" / ") : null),
-      incumbentParty: cRow?.winner_party || primaryLeg?.party || null,
-      incumbentEmail: primaryLeg?.email || null,
-      incumbentUrl: primaryLeg?.official_url || null,
+      incumbentParty: cRow?.winner_party || matchedLeg?.party || legs[0]?.party || null,
+      incumbentEmail: matchedLeg?.email || null,
+      incumbentUrl: matchedLeg?.official_url || legs[0]?.official_url || null,
       electionYear: cRow?.election_year ?? null,
       certificationStatus: cRow?.certification_status ?? null,
       winnerName: cRow?.winner_name ?? null,
@@ -701,7 +706,7 @@ app.post("/api/power-map", async (c) => {
       marginVotes: cRow?.margin_votes ?? null,
       marginPct: cRow?.margin_pct ?? null,
       sourceName: cRow?.source_name ?? "OpenStates / Official State Legislature Roster",
-      sourceUrl: cRow?.source_url ?? primaryLeg?.official_url ?? null,
+      sourceUrl: cRow?.source_url ?? matchedLeg?.official_url ?? legs[0]?.official_url ?? null,
     });
   }
 
@@ -709,7 +714,12 @@ app.post("/api/power-map", async (c) => {
   if (sldu && stateSenateKey) {
     const cRow = contestMap.get(stateSenateKey);
     const legs = stateSenateLegs.results || [];
-    const primaryLeg = legs[0] || null;
+    const matchedLeg =
+      (cRow?.winner_name
+        ? legs.find((l) =>
+            l.name.toLowerCase().includes(cRow.winner_name.split(/\s+/).pop()?.toLowerCase() || "__")
+          )
+        : null) || (cRow ? null : legs[0] || null);
     rawOffices.push({
       officeKey: stateSenateKey,
       tier: "state",
@@ -719,9 +729,9 @@ app.post("/api/power-map", async (c) => {
       jurisdictionName: `${location.stateName} State Senate District ${sldu}`,
       officeLabel: cRow ? cRow.office_label : `${location.stateName} State Senate — District ${sldu}`,
       incumbentName: cRow?.winner_name || (legs.length > 0 ? legs.map((l) => l.name).join(" / ") : null),
-      incumbentParty: cRow?.winner_party || primaryLeg?.party || null,
-      incumbentEmail: primaryLeg?.email || null,
-      incumbentUrl: primaryLeg?.official_url || null,
+      incumbentParty: cRow?.winner_party || matchedLeg?.party || legs[0]?.party || null,
+      incumbentEmail: matchedLeg?.email || null,
+      incumbentUrl: matchedLeg?.official_url || legs[0]?.official_url || null,
       electionYear: cRow?.election_year ?? null,
       certificationStatus: cRow?.certification_status ?? null,
       winnerName: cRow?.winner_name ?? null,
@@ -734,7 +744,7 @@ app.post("/api/power-map", async (c) => {
       marginVotes: cRow?.margin_votes ?? null,
       marginPct: cRow?.margin_pct ?? null,
       sourceName: cRow?.source_name ?? "OpenStates / Official State Legislature Roster",
-      sourceUrl: cRow?.source_url ?? primaryLeg?.official_url ?? null,
+      sourceUrl: cRow?.source_url ?? matchedLeg?.official_url ?? legs[0]?.official_url ?? null,
     });
   }
 

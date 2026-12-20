@@ -192,7 +192,9 @@ export function PowerStackPanel({
                           <p className="mt-0.5 text-xs text-slate-400 truncate">
                             {office.incumbentName ? (
                               <>
-                                Current:{" "}
+                                {office.officeType === "president"
+                                  ? `${office.electionYear || 2024} State Winner: `
+                                  : "Current: "}
                                 <span className="text-slate-200">{office.incumbentName}</span>
                                 {office.incumbentParty ? ` (${office.incumbentParty})` : ""}
                               </>

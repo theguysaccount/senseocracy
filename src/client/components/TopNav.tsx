@@ -49,7 +49,10 @@ export function TopNav({
               <Activity className="h-3 w-3" />
               <span>
                 TIGHTEST INDEXED MARGIN: {health.tightestRace.officeLabel} ({health.tightestRace.state}) ·{" "}
-                <strong>{formatNum(health.tightestRace.marginVotes)} VOTES</strong>
+                <strong>
+                  {formatNum(health.tightestRace.marginVotes)}{" "}
+                  {health.tightestRace.marginVotes === 1 ? "VOTE" : "VOTES"}
+                </strong>
               </span>
             </div>
           )}
