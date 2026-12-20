@@ -232,11 +232,15 @@ export function PowerStackPanel({
                                   ? "Annual District Budget"
                                   : "Local Margin Record"}
                               </div>
-                              <div className="mt-0.5 font-mono-num text-[18px] font-semibold text-[#171614]">
-                                {office.schoolFinance?.totalRevenue
-                                  ? formatUsdCompact(office.schoolFinance.totalRevenue)
-                                  : "Precinct canvass pending"}
-                              </div>
+                              {office.schoolFinance?.totalRevenue ? (
+                                <div className="mt-0.5 font-mono-num text-[18px] font-semibold text-[#171614]">
+                                  {formatUsdCompact(office.schoolFinance.totalRevenue)}
+                                </div>
+                              ) : (
+                                <div className="mt-1 text-[14px] italic font-editorial text-[#6B655B]">
+                                  Local canvass not yet indexed
+                                </div>
+                              )}
                               <div className="mt-1 font-mono-num text-[11px] text-[#6B655B]">
                                 {formatNum(office.verifiedBlocCount)} neighbor
                                 {office.verifiedBlocCount === 1 ? "" : "s"} pledged

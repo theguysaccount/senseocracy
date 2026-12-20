@@ -60,7 +60,7 @@ export function AddressHero({
             United States · Local, State &amp; Federal Ballots
           </div>
 
-          <h1 className="mt-5 font-editorial text-[2.65rem] font-normal leading-[1.06] tracking-[-0.03em] text-[#171614] sm:text-[3.5rem] lg:text-[4rem]">
+          <h1 className="mt-5 font-editorial text-[2.5rem] font-normal leading-[1.06] tracking-[-0.03em] text-[#171614] sm:text-[3.2rem] lg:text-[3.55rem]">
             Politicians ignore outrage.
             <br />
             They obey <em className="italic text-[#B42318]">the margin.</em>
@@ -93,8 +93,8 @@ export function AddressHero({
               />
               <button
                 type="submit"
-                disabled={loading || !input.trim()}
-                className="inline-flex items-center justify-center gap-2 border-t border-[#171614] bg-[#171614] px-6 py-3.5 text-[14px] font-medium text-[#FDFCF9] transition hover:bg-[#2C2A26] disabled:opacity-40 cursor-pointer sm:border-t-0 sm:border-l shrink-0"
+                disabled={loading}
+                className="inline-flex items-center justify-center gap-2 border-t border-[#171614] bg-[#171614] px-6 py-3.5 text-[14px] font-medium text-[#FDFCF9] transition hover:bg-[#2C2A26] disabled:opacity-60 cursor-pointer sm:border-t-0 sm:border-l shrink-0"
               >
                 {loading ? (
                   <>
@@ -155,7 +155,7 @@ export function AddressHero({
                   ? `${featured.state} · ${OFFICE_TYPE_LABEL[featured.officeType]}`
                   : "Local & State Ballot"}
               </div>
-              <h2 className="mt-1 font-editorial text-[22px] font-medium leading-snug text-[#171614]">
+              <h2 className="mt-1 font-editorial text-[22px] font-medium leading-snug text-[#171614] text-balance">
                 {featured ? featured.jurisdictionName : "Every Seat Over Your Street"}
               </h2>
             </div>

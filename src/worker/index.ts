@@ -612,14 +612,20 @@ app.post("/api/power-map", async (c) => {
   if (location.placeName) {
     const cc = localCityContest;
     const cityKey = cc?.office_key || `LOCAL-${st}-CITY-${location.placeGeoid || slugify(location.placeName)}`;
+    const cleanCityDisplay = location.placeName.replace(/\s+(city|town|village|borough)$/i, (_, kind: string) =>
+      ` ${kind.charAt(0).toUpperCase()}${kind.slice(1).toLowerCase()}`
+    );
+    const cityHeadline = /\b(City|Town|Village|Borough)\b/.test(cleanCityDisplay)
+      ? cleanCityDisplay.replace(/^(.*)\s+(City|Town|Village|Borough)$/, "$2 of $1")
+      : cleanCityDisplay;
     rawOffices.push({
       officeKey: cityKey,
       tier: "local",
       officeType: "city",
       state: st,
       districtCode: location.placeGeoid || slugify(location.placeName),
-      jurisdictionName: `${location.placeName}, ${st}`,
-      officeLabel: cc ? cc.office_label : `${location.placeName} — Mayor & City Council`,
+      jurisdictionName: `${cityHeadline}, ${st}`,
+      officeLabel: cc ? cc.office_label : `${cityHeadline} — Mayor & City Council`,
       incumbentName: cc?.winner_name || (st === "DC" && governorExec ? governorExec.holder : null),
       incumbentParty: cc?.winner_party || (st === "DC" && governorExec ? governorExec.party : null),
       incumbentEmail: null,

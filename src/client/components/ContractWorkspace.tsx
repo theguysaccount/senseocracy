@@ -230,7 +230,7 @@ export function ContractWorkspace({
               {TIER_META[office.tier].label} Public Contract · {OFFICE_TYPE_LABEL[office.officeType]}
               {office.electionYear ? ` · ${office.electionYear} Record` : ""}
             </div>
-            <h1 className="mt-2 font-editorial text-[2rem] font-normal leading-[1.12] tracking-[-0.02em] text-[#171614] sm:text-[2.5rem]">
+            <h1 className="mt-2 font-editorial text-[2rem] font-normal leading-[1.12] tracking-[-0.02em] text-[#171614] sm:text-[2.4rem] text-balance">
               {office.officeLabel}
             </h1>
             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-[#57534A]">
