@@ -3,17 +3,17 @@
 
 @layer base {
   :root {
-    --paper: #f5f2eb;
-    --sheet: #fdfcf9;
-    --paper-deep: #ece7dc;
-    --ink: #171614;
-    --ink-muted: #57534a;
-    --ink-faint: #847e72;
-    --rule: #dcd5c7;
-    --rule-strong: #171614;
-    --seal: #14532d;
-    --vermilion: #b42318;
-    --ochre: #92400e;
+    --canvas: #faf9f6;
+    --sheet: #ffffff;
+    --linen: #f1f4f8;
+    --navy: #0b1f3a;
+    --navy-mid: #163766;
+    --navy-muted: #465872;
+    --navy-faint: #6c7d96;
+    --rule: #d5dde7;
+    --crimson: #b91c1c;
+    --crimson-deep: #991b1b;
+    --civic-blue: #1d4ed8;
     --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
     --font-sans: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
@@ -21,8 +21,8 @@
 
   html,
   body {
-    background-color: var(--paper);
-    color: var(--ink);
+    background-color: var(--canvas);
+    color: var(--navy);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }
@@ -38,42 +38,42 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Broadsheet double rule */
-.double-rule-top {
-  border-top: 2px solid var(--ink);
-  box-shadow: inset 0 3px 0 0 var(--paper), inset 0 4px 0 0 var(--ink);
+/* Signature American Civic Double Rule: Federal Navy over Republic Crimson */
+.civic-rule-top {
+  border-top: 3px solid var(--navy);
+  box-shadow: inset 0 2px 0 0 var(--canvas), inset 0 4px 0 0 var(--crimson);
 }
 
-.double-rule-sheet {
-  border-top: 2px solid var(--ink);
-  box-shadow: inset 0 3px 0 0 var(--sheet), inset 0 4px 0 0 var(--ink);
+.civic-rule-sheet {
+  border-top: 3px solid var(--navy);
+  box-shadow: inset 0 2px 0 0 var(--sheet), inset 0 4px 0 0 var(--crimson);
 }
 
-/* Muted archival cartography for Leaflet (zero watermark, warm paper tone) */
+/* Crisp archival monochrome cartography for Leaflet (zero watermark) */
 .leaflet-container {
-  background: #ebe6da !important;
+  background: #e9eef5 !important;
   font-family: var(--font-sans) !important;
 }
 
 .leaflet-tile-pane {
-  filter: grayscale(85%) sepia(14%) contrast(96%) brightness(101%);
+  filter: grayscale(100%) contrast(103%) brightness(102%);
 }
 
 .leaflet-popup-content-wrapper,
 .leaflet-popup-tip {
-  background: #fdfcf9 !important;
-  color: #171614 !important;
-  border: 1px solid #171614;
+  background: #ffffff !important;
+  color: #0b1f3a !important;
+  border: 1px solid #0b1f3a;
   border-radius: 2px !important;
-  box-shadow: 0 8px 24px rgba(23, 22, 20, 0.14) !important;
+  box-shadow: 0 10px 28px rgba(11, 31, 58, 0.16) !important;
 }
 
 .leaflet-control-attribution {
-  background: rgba(245, 242, 235, 0.88) !important;
-  color: #57534a !important;
+  background: rgba(250, 249, 246, 0.9) !important;
+  color: #465872 !important;
   font-size: 10px !important;
 }
 
 .leaflet-control-attribution a {
-  color: #171614 !important;
+  color: #0b1f3a !important;
 }

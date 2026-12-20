@@ -10,20 +10,20 @@ interface MechanismViewProps {
 export function MechanismView({ health, onStartPowerMap }: MechanismViewProps) {
   return (
     <article className="mx-auto max-w-3xl px-5 py-12 sm:px-8 sm:py-16">
-      <div className="double-rule-top pt-6">
-        <div className="font-mono-num text-[11px] uppercase tracking-[0.14em] text-[#6B655B]">
-          The Premise · Senseocracy
+      <div className="civic-rule-top pt-6">
+        <div className="font-mono-num text-[11px] uppercase tracking-[0.14em] text-[#163766]">
+          <span className="text-[#B91C1C]">★</span> The Premise · Senseocracy
         </div>
-        <h1 className="mt-3 font-editorial text-[2.3rem] font-normal leading-[1.1] tracking-[-0.025em] text-[#171614] sm:text-[3rem]">
+        <h1 className="mt-3 font-editorial text-[2.3rem] font-normal leading-[1.1] tracking-[-0.025em] text-[#0B1F3A] sm:text-[3rem]">
           Politicians play whatever game actually wins their seat.
         </h1>
-        <p className="mt-5 text-[17px] leading-[1.7] text-[#3B3831]">
+        <p className="mt-5 text-[17px] leading-[1.7] text-[#35465E]">
           Right now, running for office means raising half a million dollars from entrenched
           interests just to buy television ads and mailers targeting two thousand swing voters.
           Slogans win because voters have never organized a simpler, cheaper way for an honest
           candidate to earn those exact votes.
         </p>
-        <p className="mt-4 text-[17px] leading-[1.7] text-[#3B3831]">
+        <p className="mt-4 text-[17px] leading-[1.7] text-[#35465E]">
           Senseocracy changes the currency of winning. It gathers a verified bloc of neighbors
           larger than the last election&apos;s winning margin — and hands those votes to any
           candidate willing to publicly sign three concrete, auditable deliverables.
@@ -31,7 +31,7 @@ export function MechanismView({ health, onStartPowerMap }: MechanismViewProps) {
       </div>
 
       {/* Five Editorial Chapters */}
-      <div className="mt-12 divide-y divide-[#DCD5C7] border-y border-[#171614]">
+      <div className="mt-12 divide-y divide-[#D5DDE7] border-y-2 border-[#0B1F3A]">
         {[
           {
             num: "I.",
@@ -58,32 +58,36 @@ export function MechanismView({ health, onStartPowerMap }: MechanismViewProps) {
             title: "Keep the receipts for 90 days — and the next primary.",
             body: "After election day, the contract becomes a three-line public scoreboard (In Progress, Delivered, or Broken) anchored to actual bills, roll-call votes, and budget files. Break the contract, and the verified neighborhood bloc is already built for the next race.",
           },
-        ].map((step) => (
+        ].map((step, i) => (
           <div key={step.num} className="grid gap-3 py-6 sm:grid-cols-12">
-            <div className="sm:col-span-2 font-editorial text-[26px] italic text-[#847E72]">
+            <div
+              className={`sm:col-span-2 font-editorial text-[26px] italic ${
+                i % 2 === 0 ? "text-[#B91C1C]" : "text-[#163766]"
+              }`}
+            >
               {step.num}
             </div>
             <div className="sm:col-span-10">
-              <h2 className="font-editorial text-[21px] font-medium text-[#171614]">
+              <h2 className="font-editorial text-[21px] font-medium text-[#0B1F3A]">
                 {step.title}
               </h2>
-              <p className="mt-2 text-[15px] leading-[1.68] text-[#444038]">{step.body}</p>
+              <p className="mt-2 text-[15px] leading-[1.68] text-[#35465E]">{step.body}</p>
             </div>
           </div>
         ))}
       </div>
 
       {/* Colophon / Public Data Transparency */}
-      <div className="mt-12 border border-[#DCD5C7] bg-[#FDFCF9] p-6 sm:p-8">
-        <div className="font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#6B655B]">
+      <div className="mt-12 civic-rule-sheet border border-[#D5DDE7] bg-white p-6 sm:p-8">
+        <div className="font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#163766]">
           Colophon &amp; Public Data Sources
         </div>
-        <h3 className="mt-1.5 font-editorial text-[22px] font-medium text-[#171614]">
+        <h3 className="mt-1.5 font-editorial text-[22px] font-medium text-[#0B1F3A]">
           Built strictly on certified public records
         </h3>
-        <div className="mt-5 grid gap-5 sm:grid-cols-2 text-[13px] leading-relaxed text-[#57534A]">
+        <div className="mt-5 grid gap-5 sm:grid-cols-2 text-[13px] leading-relaxed text-[#465872]">
           <div>
-            <div className="font-mono-num text-[12px] font-semibold text-[#171614]">
+            <div className="font-mono-num text-[12px] font-semibold text-[#0B1F3A]">
               {formatNum(health?.totalContests)} Election Contests
             </div>
             <p className="mt-1">
@@ -92,7 +96,7 @@ export function MechanismView({ health, onStartPowerMap }: MechanismViewProps) {
             </p>
           </div>
           <div>
-            <div className="font-mono-num text-[12px] font-semibold text-[#171614]">
+            <div className="font-mono-num text-[12px] font-semibold text-[#0B1F3A]">
               {formatNum(health?.totalSchoolDistricts)} School System Budgets
             </div>
             <p className="mt-1">
@@ -101,7 +105,7 @@ export function MechanismView({ health, onStartPowerMap }: MechanismViewProps) {
             </p>
           </div>
           <div>
-            <div className="font-mono-num text-[12px] font-semibold text-[#171614]">
+            <div className="font-mono-num text-[12px] font-semibold text-[#0B1F3A]">
               {formatNum(health?.totalLegislators)} State Legislators &amp; 119th Congress Votes
             </div>
             <p className="mt-1">
@@ -110,7 +114,7 @@ export function MechanismView({ health, onStartPowerMap }: MechanismViewProps) {
             </p>
           </div>
           <div>
-            <div className="font-mono-num text-[12px] font-semibold text-[#171614]">
+            <div className="font-mono-num text-[12px] font-semibold text-[#0B1F3A]">
               FY{health?.treasury?.fiscal_year ?? 2026} U.S. Treasury Snapshot
             </div>
             <p className="mt-1">
@@ -120,7 +124,7 @@ export function MechanismView({ health, onStartPowerMap }: MechanismViewProps) {
             </p>
           </div>
         </div>
-        <p className="mt-5 border-t border-[#E7E1D5] pt-4 text-[12px] text-[#7A7469]">
+        <p className="mt-5 border-t border-[#E5EBF2] pt-4 text-[12px] text-[#6C7D96]">
           Every pledge count, candidate signature, receipt, and lit census tract begins at zero and
           updates strictly from real verified actions. Contact details are SHA-256 hashed for
           deduplication and never published.
@@ -130,7 +134,7 @@ export function MechanismView({ health, onStartPowerMap }: MechanismViewProps) {
           <button
             type="button"
             onClick={onStartPowerMap}
-            className="inline-flex items-center gap-2 bg-[#171614] px-5 py-2.5 text-[13px] font-medium text-[#FDFCF9] hover:bg-[#2C2A26] cursor-pointer"
+            className="inline-flex items-center gap-2 bg-[#0B1F3A] px-5 py-2.5 text-[13px] font-medium text-white hover:bg-[#163766] cursor-pointer"
           >
             Look Up Your Street
             <ArrowRight className="h-4 w-4" />

@@ -139,7 +139,7 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F5F2EB] text-[#171614] flex flex-col">
+    <div className="min-h-screen bg-[#FAF9F6] text-[#0B1F3A] flex flex-col">
       <TopNav
         activeView={activeView}
         onChangeView={(v) => {
@@ -230,14 +230,15 @@ export function App() {
         )}
       </main>
 
-      {/* Quiet Editorial Footer */}
-      <footer className="mt-16 border-t border-[#DCD5C7] bg-[#F5F2EB]">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-6 text-[12px] text-[#7A7469] sm:px-8">
+      {/* Quiet Federal Navy Colophon Footer */}
+      <footer className="mt-16 border-t-[3px] border-[#B91C1C] bg-[#0B1F3A] text-[#B8C7DC]">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-6 text-[12px] sm:px-8">
           <div className="flex items-baseline gap-3">
-            <span className="font-editorial text-[16px] text-[#171614]">Senseocracy</span>
-            <span>Public election records · Census Geocoder · Zero synthetic data</span>
+            <span className="font-editorial text-[17px] text-white">Senseocracy</span>
+            <span className="text-[#E53E3E] text-[10px]">★</span>
+            <span>Public election records · U.S. Census Geocoder · Zero synthetic data</span>
           </div>
-          <div className="font-mono-num text-[11px]">
+          <div className="font-mono-num text-[11px] uppercase tracking-[0.12em] text-[#9BB0CE]">
             U.S. Local, State &amp; Federal Public Contracts
           </div>
         </div>
