@@ -38,6 +38,10 @@
   font-family: var(--font-sans) !important;
 }
 
+.leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(90%) contrast(94%) saturate(35%);
+}
+
 .leaflet-popup-content-wrapper,
 .leaflet-popup-tip {
   background: #0e131b !important;
