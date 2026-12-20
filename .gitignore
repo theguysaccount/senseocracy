@@ -3,5 +3,6 @@ dist/
 .wrangler/
 .dev.vars
 seed/*.sql
+seed_finance/*.sql
 *.log
 .DS_Store

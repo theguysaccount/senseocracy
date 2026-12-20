@@ -2,19 +2,23 @@ import type { HealthStats } from "../../shared/types";
 import { formatNum } from "../lib/api";
 
 interface TopNavProps {
-  activeView: "power-map" | "radar" | "mechanism";
+  activeView: "power-map" | "radar" | "mechanism" | "roster";
   onChangeView: (view: "power-map" | "radar" | "mechanism") => void;
   health: HealthStats | null;
+  draftCount: number;
   hasAddress: boolean;
   onResetAddress: () => void;
+  onOpenMyRoster: () => void;
 }
 
 export function TopNav({
   activeView,
   onChangeView,
   health,
+  draftCount,
   hasAddress,
   onResetAddress,
+  onOpenMyRoster,
 }: TopNavProps) {
   return (
     <header className="sticky top-0 z-40 bg-[#0B1F3A] text-white border-b-[3px] border-[#B91C1C]">
@@ -32,11 +36,11 @@ export function TopNav({
           </span>
           <span className="hidden sm:inline font-mono-num text-[10px] text-[#E53E3E]">★</span>
           <span className="hidden sm:inline font-mono-num text-[11px] uppercase tracking-[0.16em] text-[#B8C7DC]">
-            The Public Contract
+            Draft Your Government
           </span>
         </button>
 
-        <nav className="flex items-center gap-6 text-[13px]">
+        <nav className="flex items-center gap-5 sm:gap-6 text-[13px]">
           <button
             type="button"
             onClick={() => onChangeView("power-map")}
@@ -46,7 +50,7 @@ export function TopNav({
                 : "text-[#B8C7DC] hover:text-white"
             }`}
           >
-            Your Street
+            My Ballot
           </button>
           <button
             type="button"
@@ -70,11 +74,19 @@ export function TopNav({
           >
             How It Works
           </button>
-          {health && (
+          {draftCount > 0 ? (
+            <button
+              type="button"
+              onClick={onOpenMyRoster}
+              className="border border-white/30 bg-[#163766] px-3 py-1 font-mono-num text-[11px] font-medium text-white hover:bg-[#B91C1C] hover:border-[#B91C1C] transition cursor-pointer"
+            >
+              My Roster ({draftCount})
+            </button>
+          ) : health ? (
             <span className="hidden md:inline-block border-l border-[#233D63] pl-5 font-mono-num text-[11px] text-[#9BB0CE]">
-              {formatNum(health.totalVerifiedPledges)} pledged
+              {formatNum(health.totalContests)} races indexed
             </span>
-          )}
+          ) : null}
         </nav>
       </div>
     </header>

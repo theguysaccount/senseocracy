@@ -3,6 +3,7 @@ import type {
   AccountabilityReceipt,
   CandidateLedgerRow,
   CandidateResult,
+  CandidateWorkLog,
   CongressVoteRecord,
   FogPoint,
   GeocodedLocation,
@@ -13,10 +14,14 @@ import type {
   PowerMapResponse,
   PowerStackOffice,
   RadarRow,
+  RosterPick,
   SchoolFinanceProfile,
+  ScoutingSpecimen,
+  SharedRoster,
   Tier,
   TreasurySnapshot,
   VoterLinks,
+  WorkLogCategory,
 } from "../shared/types";
 
 interface WorkerEnv extends Env {
@@ -102,6 +107,22 @@ function slugify(text: string): string {
     .slice(0, 48);
 }
 
+function normName(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function lastNameToken(s: string): string {
+  const cleaned = normName(s)
+    .replace(/\b(jr|sr|ii|iii|iv|md|esq)\b/g, "")
+    .trim();
+  const parts = cleaned.split(" ").filter(Boolean);
+  return parts[parts.length - 1] || "";
+}
+
 async function sha256Hex(input: string): Promise<string> {
   const bytes = new TextEncoder().encode(input);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -125,7 +146,7 @@ function generateNumericOtp(): string {
   return String(100000 + (buf[0] % 900000));
 }
 
-function generateReferralCode(state: string): string {
+function generateCode(prefix: string): string {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const bytes = new Uint8Array(6);
   crypto.getRandomValues(bytes);
@@ -133,7 +154,7 @@ function generateReferralCode(state: string): string {
   for (let i = 0; i < bytes.length; i++) {
     suffix += alphabet[bytes[i] % alphabet.length];
   }
-  return `${state.toUpperCase()}-${suffix}`;
+  return `${prefix.toUpperCase()}-${suffix}`;
 }
 
 function computeStatus(
@@ -161,6 +182,17 @@ function formatUsdCompact(n: number | null | undefined): string {
   if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
   if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(1)}M`;
   return `${sign}$${Math.round(abs).toLocaleString("en-US")}`;
+}
+
+function safeHttpUrl(raw?: string | null): string | null {
+  if (!raw?.trim()) return null;
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol === "https:" || u.protocol === "http:") return u.toString();
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 interface CensusGeoFeature {
@@ -333,6 +365,34 @@ interface SchoolRow {
   debt_outstanding: number | null;
 }
 
+interface FinanceRow {
+  candidate_id: string;
+  display_name: string;
+  name_norm: string;
+  party: string | null;
+  incumbent_status: string | null;
+  total_receipts: number | null;
+  total_disbursements: number | null;
+  cash_on_hand: number | null;
+  individual_contributions: number | null;
+  candidate_contributions: number | null;
+  pac_support_spend: number;
+  pac_oppose_spend: number;
+  coverage_end_date: string | null;
+}
+
+interface AttendanceRow {
+  bioguide_id: string;
+  name: string;
+  party: string | null;
+  state: string;
+  chamber: string;
+  votes_cast: number;
+  votes_missed: number;
+  total_votes: number;
+  attendance_pct: number;
+}
+
 const app = new Hono<{ Bindings: WorkerEnv }>();
 
 app.use("/api/*", async (c, next) => {
@@ -353,7 +413,9 @@ app.get("/api/health", async (c) => {
           (SELECT COUNT(DISTINCT voter_hash) FROM verified_pledges) AS total_unique_voters,
           (SELECT COUNT(DISTINCT office_key) FROM verified_pledges) AS active_districts,
           (SELECT COUNT(*) FROM candidate_commitments WHERE status = 'publicly_committed') AS total_commitments,
-          (SELECT COUNT(*) FROM accountability_receipts) AS total_receipts`
+          (SELECT COUNT(*) FROM accountability_receipts) AS total_receipts,
+          (SELECT COUNT(*) FROM shared_rosters) AS total_rosters,
+          (SELECT COUNT(*) FROM candidate_work_logs) AS total_work_logs`
       )
       .first<Record<string, number>>(),
     db
@@ -385,6 +447,8 @@ app.get("/api/health", async (c) => {
     activeDistricts: counts?.active_districts ?? 0,
     totalCommitments: counts?.total_commitments ?? 0,
     totalReceipts: counts?.total_receipts ?? 0,
+    totalRosters: counts?.total_rosters ?? 0,
+    totalWorkLogs: counts?.total_work_logs ?? 0,
     tightestRace: tightest
       ? {
           officeLabel: tightest.office_label,
@@ -397,6 +461,101 @@ app.get("/api/health", async (c) => {
   };
 
   return c.json(payload);
+});
+
+// Real 2026 Competitive Scouting Card Specimen for Screen 1
+app.get("/api/specimen", async (c) => {
+  const db = c.env.DB;
+  // Pick a real tight 2026/2024 U.S. House race that also has real FEC fundraising + PAC ad spend!
+  const row = await db
+    .prepare(
+      `SELECT
+         c.office_key, c.jurisdiction_name, c.state, c.district_code, c.election_year,
+         c.margin_votes, c.winner_name, c.winner_party, c.runner_up_name,
+         f.total_receipts, f.individual_contributions, f.pac_support_spend, f.pac_oppose_spend
+       FROM civic_contests c
+       JOIN civic_candidate_finance f
+         ON f.state = c.state AND f.office = 'H' AND f.district = c.district_code
+       WHERE c.office_type = 'us_house'
+         AND c.margin_votes BETWEEN 500 AND 12000
+         AND f.total_receipts > 1500000
+         AND (f.pac_support_spend + f.pac_oppose_spend) > 100000
+       ORDER BY c.margin_votes ASC
+       LIMIT 1`
+    )
+    .first<{
+      office_key: string;
+      jurisdiction_name: string;
+      state: string;
+      district_code: string;
+      election_year: number;
+      margin_votes: number;
+      winner_name: string;
+      winner_party: string | null;
+      runner_up_name: string | null;
+      total_receipts: number;
+      individual_contributions: number | null;
+      pac_support_spend: number;
+      pac_oppose_spend: number;
+    }>();
+
+  if (!row) {
+    return c.json({ specimen: null });
+  }
+
+  const last = lastNameToken(row.winner_name);
+  const [att, bloc, workCnt, thRow] = await Promise.all([
+    db
+      .prepare(
+        `SELECT * FROM civic_member_attendance WHERE state = ? AND chamber = 'house'`
+      )
+      .bind(row.state)
+      .all<AttendanceRow>(),
+    db
+      .prepare(`SELECT COUNT(DISTINCT voter_hash) AS n FROM verified_pledges WHERE office_key = ?`)
+      .bind(row.office_key)
+      .first<{ n: number }>(),
+    db
+      .prepare(`SELECT COUNT(*) AS n FROM candidate_work_logs WHERE office_key = ?`)
+      .bind(row.office_key)
+      .first<{ n: number }>(),
+    db
+      .prepare(
+        `SELECT weekly_town_hall_pledged FROM candidate_profiles_live
+         WHERE office_key = ? AND weekly_town_hall_pledged = 1 LIMIT 1`
+      )
+      .bind(row.office_key)
+      .first<{ weekly_town_hall_pledged: number }>(),
+  ]);
+
+  const matchedAtt =
+    (att.results || []).find((a) => last && normName(a.name).includes(last)) || null;
+  const indPct =
+    row.total_receipts > 0 && row.individual_contributions != null
+      ? Math.round((row.individual_contributions / row.total_receipts) * 100)
+      : null;
+
+  const specimen: ScoutingSpecimen = {
+    officeKey: row.office_key,
+    jurisdictionName: row.jurisdiction_name,
+    state: row.state,
+    electionYear: row.election_year,
+    marginVotes: row.margin_votes,
+    winnerName: row.winner_name,
+    winnerParty: row.winner_party,
+    runnerUpName: row.runner_up_name,
+    totalReceipts: row.total_receipts,
+    individualSharePct: indPct,
+    pacTotalSpend: Math.round((row.pac_support_spend || 0) + (row.pac_oppose_spend || 0)),
+    attendancePct: matchedAtt?.attendance_pct ?? null,
+    votesCast: matchedAtt?.votes_cast ?? null,
+    totalVotesRecorded: matchedAtt?.total_votes ?? null,
+    verifiedBlocCount: bloc?.n ?? 0,
+    workLogCount: workCnt?.n ?? 0,
+    weeklyTownHallPledged: Boolean(thRow?.weekly_town_hall_pledged),
+  };
+
+  return c.json({ specimen });
 });
 
 app.post("/api/power-map", async (c) => {
@@ -451,7 +610,6 @@ app.post("/api/power-map", async (c) => {
   const placeClean = (location.placeName || "").replace(/\s+(city|town|village|borough|CCD|CDP)$/i, "").trim();
   const schoolClean = (location.schoolDistrictName || "").trim();
 
-  // Parallel D1 lookups for every official layer
   const [
     coreContestsRes,
     localCountyContest,
@@ -463,11 +621,11 @@ app.post("/api/power-map", async (c) => {
     schoolProfileRow,
     voterLinksRow,
     treasuryRow,
+    houseFinAgg,
+    senateFinAgg,
   ] = await Promise.all([
     db
-      .prepare(
-        `SELECT * FROM civic_contests WHERE office_key IN (?, ?, ?, ?, ?, ?, ?)`
-      )
+      .prepare(`SELECT * FROM civic_contests WHERE office_key IN (?, ?, ?, ?, ?, ?, ?)`)
       .bind(
         houseKey,
         sen1Key,
@@ -524,10 +682,7 @@ app.post("/api/power-map", async (c) => {
           .bind(st, sldu)
           .all<LegislatorRow>()
       : Promise.resolve({ results: [] as LegislatorRow[] }),
-    db
-      .prepare(`SELECT * FROM civic_executives WHERE state = ? LIMIT 1`)
-      .bind(st)
-      .first<ExecutiveRow>(),
+    db.prepare(`SELECT * FROM civic_executives WHERE state = ? LIMIT 1`).bind(st).first<ExecutiveRow>(),
     location.schoolDistrictGeoid
       ? db
           .prepare(`SELECT * FROM civic_school_districts WHERE nces_lea_id = ? LIMIT 1`)
@@ -545,15 +700,38 @@ app.post("/api/power-map", async (c) => {
         mail_ballot_url: string | null;
         voter_id_url: string | null;
       }>(),
+    db.prepare(`SELECT value_json FROM civic_meta WHERE key = 'treasury_fy2026'`).first<{ value_json: string }>(),
     db
-      .prepare(`SELECT value_json FROM civic_meta WHERE key = 'treasury_fy2026'`)
-      .first<{ value_json: string }>(),
+      .prepare(
+        `SELECT COUNT(*) AS cnt, COALESCE(SUM(total_receipts), 0) AS raised,
+                COALESCE(SUM(pac_support_spend + pac_oppose_spend), 0) AS pac
+         FROM civic_candidate_finance WHERE state = ? AND office = 'H' AND district = ?`
+      )
+      .bind(st, cd2)
+      .first<{ cnt: number; raised: number; pac: number }>(),
+    db
+      .prepare(
+        `SELECT COUNT(*) AS cnt, COALESCE(SUM(total_receipts), 0) AS raised,
+                COALESCE(SUM(pac_support_spend + pac_oppose_spend), 0) AS pac
+         FROM civic_candidate_finance WHERE state = ? AND office = 'S'`
+      )
+      .bind(st)
+      .first<{ cnt: number; raised: number; pac: number }>(),
   ]);
 
   const contestMap = new Map<string, ContestRow>();
   for (const r of coreContestsRes.results || []) {
     contestMap.set(r.office_key, r);
   }
+
+  const countContestCandidates = (cRow?: ContestRow | null): number => {
+    if (!cRow?.candidates_json) return 0;
+    try {
+      return (JSON.parse(cRow.candidates_json) as CandidateResult[]).length;
+    } catch {
+      return 0;
+    }
+  };
 
   const schoolFinance: SchoolFinanceProfile | null = schoolProfileRow
     ? {
@@ -572,13 +750,15 @@ app.post("/api/power-map", async (c) => {
       }
     : null;
 
-  // Build ordered Personal Power Stack (Local -> State -> National)
-  const rawOffices: Array<Omit<PowerStackOffice, "verifiedBlocCount" | "thresholdPct" | "status" | "candidateCommitmentCount">> = [];
+  const rawOffices: Array<
+    Omit<PowerStackOffice, "verifiedBlocCount" | "thresholdPct" | "status" | "candidateCommitmentCount">
+  > = [];
 
   // 1. LOCAL: School Board
   if (location.schoolDistrictName) {
     const sc = localSchoolContest;
-    const schoolKey = sc?.office_key || `LOCAL-${st}-SCHOOL-${location.schoolDistrictGeoid || slugify(location.schoolDistrictName)}`;
+    const schoolKey =
+      sc?.office_key || `LOCAL-${st}-SCHOOL-${location.schoolDistrictGeoid || slugify(location.schoolDistrictName)}`;
     rawOffices.push({
       officeKey: schoolKey,
       tier: "local",
@@ -602,8 +782,15 @@ app.post("/api/power-map", async (c) => {
       totalVotes: sc?.total_votes ?? null,
       marginVotes: sc?.margin_votes ?? null,
       marginPct: sc?.margin_pct ?? null,
-      sourceName: sc?.source_name ?? (schoolFinance ? "U.S. Census Bureau F-33 / NCES School System Profile" : "U.S. Census Bureau School District Layer"),
+      sourceName:
+        sc?.source_name ??
+        (schoolFinance
+          ? "U.S. Census Bureau F-33 / NCES School System Profile"
+          : "U.S. Census Bureau School District Layer"),
       sourceUrl: sc?.source_url ?? null,
+      candidateCount: countContestCandidates(sc),
+      totalCampaignRaised: null,
+      totalPacAdSpend: null,
       schoolFinance,
     });
   }
@@ -612,8 +799,9 @@ app.post("/api/power-map", async (c) => {
   if (location.placeName) {
     const cc = localCityContest;
     const cityKey = cc?.office_key || `LOCAL-${st}-CITY-${location.placeGeoid || slugify(location.placeName)}`;
-    const cleanCityDisplay = location.placeName.replace(/\s+(city|town|village|borough)$/i, (_, kind: string) =>
-      ` ${kind.charAt(0).toUpperCase()}${kind.slice(1).toLowerCase()}`
+    const cleanCityDisplay = location.placeName.replace(
+      /\s+(city|town|village|borough)$/i,
+      (_, kind: string) => ` ${kind.charAt(0).toUpperCase()}${kind.slice(1).toLowerCase()}`
     );
     const cityHeadline = /\b(City|Town|Village|Borough)\b/.test(cleanCityDisplay)
       ? cleanCityDisplay.replace(/^(.*)\s+(City|Town|Village|Borough)$/, "$2 of $1")
@@ -643,6 +831,9 @@ app.post("/api/power-map", async (c) => {
       marginPct: cc?.margin_pct ?? null,
       sourceName: cc?.source_name ?? "U.S. Census Bureau Incorporated Places Layer",
       sourceUrl: cc?.source_url ?? null,
+      candidateCount: countContestCandidates(cc),
+      totalCampaignRaised: null,
+      totalPacAdSpend: null,
     });
   }
 
@@ -675,6 +866,9 @@ app.post("/api/power-map", async (c) => {
       marginPct: co?.margin_pct ?? null,
       sourceName: co?.source_name ?? "U.S. Census Bureau Counties Layer",
       sourceUrl: co?.source_url ?? null,
+      candidateCount: countContestCandidates(co),
+      totalCampaignRaised: null,
+      totalPacAdSpend: null,
     });
   }
 
@@ -713,6 +907,9 @@ app.post("/api/power-map", async (c) => {
       marginPct: cRow?.margin_pct ?? null,
       sourceName: cRow?.source_name ?? "OpenStates / Official State Legislature Roster",
       sourceUrl: cRow?.source_url ?? matchedLeg?.official_url ?? legs[0]?.official_url ?? null,
+      candidateCount: Math.max(countContestCandidates(cRow), legs.length),
+      totalCampaignRaised: null,
+      totalPacAdSpend: null,
     });
   }
 
@@ -751,6 +948,9 @@ app.post("/api/power-map", async (c) => {
       marginPct: cRow?.margin_pct ?? null,
       sourceName: cRow?.source_name ?? "OpenStates / Official State Legislature Roster",
       sourceUrl: cRow?.source_url ?? matchedLeg?.official_url ?? legs[0]?.official_url ?? null,
+      candidateCount: Math.max(countContestCandidates(cRow), legs.length),
+      totalCampaignRaised: null,
+      totalPacAdSpend: null,
     });
   }
 
@@ -782,6 +982,9 @@ app.post("/api/power-map", async (c) => {
       marginPct: cRow?.margin_pct ?? null,
       sourceName: cRow?.source_name ?? "National Governors Association / USAGov",
       sourceUrl: cRow?.source_url ?? governorExec?.source_url ?? null,
+      candidateCount: Math.max(countContestCandidates(cRow), governorExec ? 1 : 0),
+      totalCampaignRaised: null,
+      totalPacAdSpend: null,
     });
   }
 
@@ -813,6 +1016,9 @@ app.post("/api/power-map", async (c) => {
       marginPct: houseContest.margin_pct,
       sourceName: houseContest.source_name,
       sourceUrl: houseContest.source_url,
+      candidateCount: Math.max(countContestCandidates(houseContest), houseFinAgg?.cnt ?? 0),
+      totalCampaignRaised: houseFinAgg && houseFinAgg.raised > 0 ? Math.round(houseFinAgg.raised) : null,
+      totalPacAdSpend: houseFinAgg && houseFinAgg.pac > 0 ? Math.round(houseFinAgg.pac) : null,
     });
   }
 
@@ -845,6 +1051,15 @@ app.post("/api/power-map", async (c) => {
         marginPct: sc.margin_pct,
         sourceName: sc.source_name,
         sourceUrl: sc.source_url,
+        candidateCount: Math.max(countContestCandidates(sc), senateFinAgg?.cnt ?? 0),
+        totalCampaignRaised:
+          sk === sen1Key && senateFinAgg && senateFinAgg.raised > 0
+            ? Math.round(senateFinAgg.raised)
+            : null,
+        totalPacAdSpend:
+          sk === sen1Key && senateFinAgg && senateFinAgg.pac > 0
+            ? Math.round(senateFinAgg.pac)
+            : null,
       });
     }
   }
@@ -877,10 +1092,12 @@ app.post("/api/power-map", async (c) => {
       marginPct: presContest.margin_pct,
       sourceName: presContest.source_name,
       sourceUrl: presContest.source_url,
+      candidateCount: countContestCandidates(presContest),
+      totalCampaignRaised: null,
+      totalPacAdSpend: null,
     });
   }
 
-  // Query live verified pledge counts & candidate commitment counts for all offices in stack + state fog-of-war points
   const officeKeys = rawOffices.map((o) => o.officeKey);
   const placeholders = officeKeys.map(() => "?").join(",");
 
@@ -889,9 +1106,7 @@ app.post("/api/power-map", async (c) => {
       ? db
           .prepare(
             `SELECT office_key, COUNT(DISTINCT voter_hash) AS bloc_count
-             FROM verified_pledges
-             WHERE office_key IN (${placeholders})
-             GROUP BY office_key`
+             FROM verified_pledges WHERE office_key IN (${placeholders}) GROUP BY office_key`
           )
           .bind(...officeKeys)
           .all<{ office_key: string; bloc_count: number }>()
@@ -915,8 +1130,7 @@ app.post("/api/power-map", async (c) => {
          FROM verified_pledges
          WHERE state = ? AND lat IS NOT NULL AND lng IS NOT NULL
          GROUP BY tract_geoid, office_key, state
-         ORDER BY verified_count DESC
-         LIMIT 200`
+         ORDER BY verified_count DESC LIMIT 200`
       )
       .bind(st)
       .all<{
@@ -932,13 +1146,9 @@ app.post("/api/power-map", async (c) => {
   ]);
 
   const blocMap = new Map<string, number>();
-  for (const r of pledgeCountsRes.results || []) {
-    blocMap.set(r.office_key, r.bloc_count);
-  }
+  for (const r of pledgeCountsRes.results || []) blocMap.set(r.office_key, r.bloc_count);
   const commitMap = new Map<string, number>();
-  for (const r of commitCountsRes.results || []) {
-    commitMap.set(r.office_key, r.commit_count);
-  }
+  for (const r of commitCountsRes.results || []) commitMap.set(r.office_key, r.commit_count);
 
   const offices: PowerStackOffice[] = rawOffices.map((o) => {
     const verifiedBlocCount = blocMap.get(o.officeKey) ?? 0;
@@ -1002,7 +1212,11 @@ app.get("/api/office/:officeKey", async (c) => {
     blocRow,
     clearedRes,
     commitmentsRes,
-    fecCandsRes,
+    liveProfilesRes,
+    workLogsRes,
+    draftCountsRes,
+    fecFinanceRes,
+    attendanceRes,
     schoolRow,
     treasuryRow,
     receiptsRes,
@@ -1048,27 +1262,65 @@ app.get("/api/office/:officeKey", async (c) => {
         status: "publicly_committed" | "declined";
         signed_at: string;
       }>(),
+    db
+      .prepare(`SELECT * FROM candidate_profiles_live WHERE office_key = ?`)
+      .bind(officeKey)
+      .all<{
+        candidate_name: string;
+        candidate_name_norm: string;
+        party: string | null;
+        campaign_url: string | null;
+        policy_will_pass: string | null;
+        policy_will_veto: string | null;
+        weekly_town_hall_pledged: number;
+        town_hall_schedule_url: string | null;
+      }>(),
+    db
+      .prepare(`SELECT * FROM candidate_work_logs WHERE office_key = ? ORDER BY work_date DESC, created_at DESC LIMIT 60`)
+      .bind(officeKey)
+      .all<{
+        id: string;
+        office_key: string;
+        candidate_name: string;
+        category: WorkLogCategory;
+        title: string;
+        summary: string;
+        proof_url: string;
+        work_date: string;
+      }>(),
+    db
+      .prepare(
+        `SELECT candidate_name, COUNT(*) AS n FROM seat_draft_picks
+         WHERE office_key = ? AND candidate_name != 'HOLDING_OUT'
+         GROUP BY candidate_name`
+      )
+      .bind(officeKey)
+      .all<{ candidate_name: string; n: number }>(),
     officeType === "us_house" && state
       ? db
           .prepare(
-            `SELECT display_name, party, incumbent_status FROM civic_federal_candidates
+            `SELECT * FROM civic_candidate_finance
              WHERE state = ? AND office = 'H' AND district = ?
-             ORDER BY incumbent_status DESC LIMIT 12`
+             ORDER BY COALESCE(total_receipts, 0) DESC LIMIT 12`
           )
           .bind(state, pad2(districtCode))
-          .all<{ display_name: string; party: string | null; incumbent_status: string | null }>()
+          .all<FinanceRow>()
       : officeType === "us_senate" && state
         ? db
             .prepare(
-              `SELECT display_name, party, incumbent_status FROM civic_federal_candidates
+              `SELECT * FROM civic_candidate_finance
                WHERE state = ? AND office = 'S'
-               ORDER BY incumbent_status DESC LIMIT 12`
+               ORDER BY COALESCE(total_receipts, 0) DESC LIMIT 12`
             )
             .bind(state)
-            .all<{ display_name: string; party: string | null; incumbent_status: string | null }>()
-        : Promise.resolve({
-            results: [] as { display_name: string; party: string | null; incumbent_status: string | null }[],
-          }),
+            .all<FinanceRow>()
+        : Promise.resolve({ results: [] as FinanceRow[] }),
+    (officeType === "us_house" || officeType === "us_senate") && state
+      ? db
+          .prepare(`SELECT * FROM civic_member_attendance WHERE state = ? AND chamber = ?`)
+          .bind(state, officeType === "us_house" ? "house" : "senate")
+          .all<AttendanceRow>()
+      : Promise.resolve({ results: [] as AttendanceRow[] }),
     schoolLeaId
       ? db.prepare(`SELECT * FROM civic_school_districts WHERE nces_lea_id = ? LIMIT 1`).bind(schoolLeaId).first<SchoolRow>()
       : Promise.resolve(null),
@@ -1116,9 +1368,7 @@ app.get("/api/office/:officeKey", async (c) => {
   ]);
 
   const demandCountMap = new Map<string, number>();
-  for (const r of demandCountsRes.results || []) {
-    demandCountMap.set(r.demand_id, r.n);
-  }
+  for (const r of demandCountsRes.results || []) demandCountMap.set(r.demand_id, r.n);
   const clearedSet = new Set((clearedRes.results || []).map((r) => r.demand_id));
   const treasury = treasuryRow ? (JSON.parse(treasuryRow.value_json) as TreasurySnapshot) : null;
 
@@ -1178,84 +1428,179 @@ app.get("/api/office/:officeKey", async (c) => {
     };
   });
 
-  // Sort demands: highest verified pledges first, canonical order tiebreak
   demands.sort((a, b) => b.pledgeCount - a.pledgeCount || Number(a.isCustom) - Number(b.isCustom));
 
-  // Build Candidate Ledger merging real contest candidates, 2026 FEC candidates, and live D1 commitments
+  // Build Rich Candidate Scouting Board (merging certified results, FEC finance + Super PAC ads,
+  // 119th Congress floor attendance, live candidate policy slates + town halls, work logs, and draft counts)
+  const financeRows = fecFinanceRes.results || [];
+  const attendanceRows = attendanceRes.results || [];
+
+  const matchFinance = (name: string): FinanceRow | null => {
+    const n = normName(name);
+    const last = lastNameToken(name);
+    return (
+      financeRows.find((f) => f.name_norm === n) ||
+      financeRows.find((f) => last && last.length >= 3 && f.name_norm.includes(last)) ||
+      null
+    );
+  };
+
+  const matchAttendance = (name: string): AttendanceRow | null => {
+    const last = lastNameToken(name);
+    if (!last || last.length < 3) return null;
+    return attendanceRows.find((a) => normName(a.name).includes(last)) || null;
+  };
+
+  const makeEmptyRow = (
+    name: string,
+    party: string,
+    role: CandidateLedgerRow["role"],
+    lastVotes: number | null
+  ): CandidateLedgerRow => {
+    const fin = matchFinance(name);
+    const att = matchAttendance(name);
+    const indPct =
+      fin && fin.total_receipts && fin.total_receipts > 0 && fin.individual_contributions != null
+        ? Math.min(100, Math.round((fin.individual_contributions / fin.total_receipts) * 100))
+        : null;
+    return {
+      name,
+      party: party || fin?.party || "Nonpartisan",
+      role,
+      lastVotes,
+      status: "no_commitment",
+      committedDemandIds: [],
+      actionPlanSummary: null,
+      actionPlanUrl: null,
+      campaignUrl: null,
+      signedAt: null,
+      totalReceipts: fin?.total_receipts ?? null,
+      totalDisbursements: fin?.total_disbursements ?? null,
+      individualSharePct: indPct,
+      pacSupportSpend: fin?.pac_support_spend ?? 0,
+      pacOpposeSpend: fin?.pac_oppose_spend ?? 0,
+      coverageEndDate: fin?.coverage_end_date ?? null,
+      attendancePct: att?.attendance_pct ?? null,
+      votesCast: att?.votes_cast ?? null,
+      totalVotesRecorded: att?.total_votes ?? null,
+      policyWillPass: null,
+      policyWillVeto: null,
+      weeklyTownHallPledged: false,
+      townHallScheduleUrl: null,
+      workLogs: [],
+      neighborDraftCount: 0,
+    };
+  };
+
   const candidateMap = new Map<string, CandidateLedgerRow>();
+
+  const findExistingKey = (name: string): string | null => {
+    const exact = normName(name);
+    if (candidateMap.has(exact)) return exact;
+    const last = lastNameToken(name);
+    if (last.length >= 4) {
+      for (const [k, v] of candidateMap.entries()) {
+        if (lastNameToken(v.name) === last) return k;
+      }
+    }
+    return null;
+  };
 
   if (contestRow?.candidates_json) {
     const parsed = JSON.parse(contestRow.candidates_json) as CandidateResult[];
     parsed.forEach((cand, idx) => {
-      const normKey = cand.name.toLowerCase();
-      candidateMap.set(normKey, {
-        name: cand.name,
-        party: cand.party || "Nonpartisan",
-        role: idx === 0 ? "incumbent" : "prior_nominee",
-        lastVotes: cand.votes,
-        status: "no_commitment",
-        committedDemandIds: [],
-        actionPlanSummary: null,
-        actionPlanUrl: null,
-        campaignUrl: null,
-        signedAt: null,
-      });
+      const k = normName(cand.name);
+      candidateMap.set(
+        k,
+        makeEmptyRow(cand.name, cand.party || "Nonpartisan", idx === 0 ? "incumbent" : "prior_nominee", cand.votes)
+      );
     });
   }
 
-  for (const fc of fecCandsRes.results || []) {
-    const normKey = fc.display_name.toLowerCase();
-    if (!candidateMap.has(normKey)) {
-      const isInc = (fc.incumbent_status || "").toLowerCase().includes("incumbent");
-      candidateMap.set(normKey, {
-        name: fc.display_name,
-        party: fc.party || "Independent",
-        role: isInc ? "incumbent" : "filed_2026",
-        lastVotes: null,
-        status: "no_commitment",
-        committedDemandIds: [],
-        actionPlanSummary: null,
-        actionPlanUrl: null,
-        campaignUrl: null,
-        signedAt: null,
-      });
+  // Add active 2026 FEC candidates with real fundraising or PAC spend not already in contest results
+  for (const fin of financeRows) {
+    const existingK = findExistingKey(fin.display_name);
+    if (!existingK) {
+      const isInc = (fin.incumbent_status || "").toLowerCase().includes("incumbent");
+      candidateMap.set(
+        fin.name_norm,
+        makeEmptyRow(fin.display_name, fin.party || "Independent", isInc ? "incumbent" : "filed_2026", null)
+      );
     }
   }
 
+  // Merge live candidate commitments
   for (const com of commitmentsRes.results || []) {
-    const normKey = com.candidate_name.toLowerCase();
-    const existing = candidateMap.get(normKey);
+    const existingK = findExistingKey(com.candidate_name);
     const demandIds = JSON.parse(com.demand_ids_json) as string[];
-    if (existing) {
-      existing.status = com.status;
-      existing.committedDemandIds = demandIds;
-      existing.actionPlanSummary = com.action_plan_summary;
-      existing.actionPlanUrl = com.action_plan_url;
-      existing.campaignUrl = com.campaign_url;
-      existing.signedAt = com.signed_at;
-    } else {
-      candidateMap.set(normKey, {
-        name: com.candidate_name,
-        party: com.party || "Independent",
-        role: "signatory",
-        lastVotes: null,
-        status: com.status,
-        committedDemandIds: demandIds,
-        actionPlanSummary: com.action_plan_summary,
-        actionPlanUrl: com.action_plan_url,
-        campaignUrl: com.campaign_url,
-        signedAt: com.signed_at,
-      });
+    const row =
+      (existingK ? candidateMap.get(existingK) : null) ||
+      makeEmptyRow(com.candidate_name, com.party || "Independent", "signatory", null);
+    row.status = com.status;
+    row.committedDemandIds = demandIds;
+    row.actionPlanSummary = com.action_plan_summary;
+    row.actionPlanUrl = com.action_plan_url;
+    row.campaignUrl = com.campaign_url || row.campaignUrl;
+    row.signedAt = com.signed_at;
+    candidateMap.set(existingK || normName(com.candidate_name), row);
+  }
+
+  // Merge live candidate profiles (Policy Slate Pass/Veto + Weekly Town Hall Pledge)
+  for (const prof of liveProfilesRes.results || []) {
+    const existingK = findExistingKey(prof.candidate_name);
+    const row =
+      (existingK ? candidateMap.get(existingK) : null) ||
+      makeEmptyRow(prof.candidate_name, prof.party || "Independent", "signatory", null);
+    row.policyWillPass = prof.policy_will_pass;
+    row.policyWillVeto = prof.policy_will_veto;
+    row.weeklyTownHallPledged = prof.weekly_town_hall_pledged === 1;
+    row.townHallScheduleUrl = prof.town_hall_schedule_url;
+    row.campaignUrl = prof.campaign_url || row.campaignUrl;
+    candidateMap.set(existingK || prof.candidate_name_norm, row);
+  }
+
+  // Merge "Doing The Work Now" proof-of-work logs
+  for (const wl of workLogsRes.results || []) {
+    const existingK = findExistingKey(wl.candidate_name);
+    const row =
+      (existingK ? candidateMap.get(existingK) : null) ||
+      makeEmptyRow(wl.candidate_name, "Independent", "challenger", null);
+    row.workLogs.push({
+      id: wl.id,
+      officeKey: wl.office_key,
+      candidateName: wl.candidate_name,
+      category: wl.category,
+      title: wl.title,
+      summary: wl.summary,
+      proofUrl: wl.proof_url,
+      workDate: wl.work_date,
+    });
+    candidateMap.set(existingK || normName(wl.candidate_name), row);
+  }
+
+  // Merge neighbor draft counts
+  for (const dp of draftCountsRes.results || []) {
+    const existingK = findExistingKey(dp.candidate_name);
+    if (existingK) {
+      const row = candidateMap.get(existingK);
+      if (row) row.neighborDraftCount += dp.n;
     }
   }
 
   const candidates = Array.from(candidateMap.values()).sort((a, b) => {
-    const score = (s: CandidateLedgerRow["status"]) =>
-      s === "publicly_committed" ? 2 : s === "no_commitment" ? 1 : 0;
-    return score(b.status) - score(a.status) || (b.lastVotes ?? -1) - (a.lastVotes ?? -1);
+    const score = (r: CandidateLedgerRow) =>
+      (r.status === "publicly_committed" ? 4 : 0) +
+      (r.weeklyTownHallPledged ? 2 : 0) +
+      (r.workLogs.length > 0 ? 2 : 0);
+    return (
+      score(b) - score(a) ||
+      b.neighborDraftCount - a.neighborDraftCount ||
+      (b.lastVotes ?? -1) - (a.lastVotes ?? -1) ||
+      (b.totalReceipts ?? -1) - (a.totalReceipts ?? -1)
+    );
   });
 
-  // Real 119th Congress Roll-Call Votes for U.S. House & U.S. Senate offices
+  // Real 119th Congress Roll-Call Votes
   let congressVotes: CongressVoteRecord[] = [];
   if ((officeType === "us_house" || officeType === "us_senate") && state) {
     const chamber = officeType === "us_house" ? "house" : "senate";
@@ -1281,9 +1626,9 @@ app.get("/api/office/:officeKey", async (c) => {
         }>(),
     ]);
 
-    const winnerLast = (contestRow?.winner_name || "").split(/\s+/).pop()?.toLowerCase() || "";
+    const winnerLast = lastNameToken(contestRow?.winner_name || "");
     const matchedMember =
-      (membersRes.results || []).find((m) => winnerLast && m.name.toLowerCase().includes(winnerLast)) ||
+      (membersRes.results || []).find((m) => winnerLast && normName(m.name).includes(winnerLast)) ||
       (membersRes.results || [])[0] ||
       null;
 
@@ -1359,28 +1704,19 @@ app.post("/api/brief/complete", async (c) => {
     .bind(body.demandId)
     .first<{ quiz_correct_index: number; quiz_explanation: string }>();
 
-  if (!demand) {
-    return c.json({ error: "Policy demand not found." }, 404);
-  }
+  if (!demand) return c.json({ error: "Policy demand not found." }, 404);
 
   if (body.selectedIndex !== demand.quiz_correct_index) {
-    return c.json({
-      correct: false,
-      explanation: demand.quiz_explanation,
-    });
+    return c.json({ correct: false, explanation: demand.quiz_explanation });
   }
 
   await c.env.DB.prepare(
-    `INSERT OR IGNORE INTO brief_completions (id, session_token, demand_id, office_key)
-     VALUES (?, ?, ?, ?)`
+    `INSERT OR IGNORE INTO brief_completions (id, session_token, demand_id, office_key) VALUES (?, ?, ?, ?)`
   )
     .bind(crypto.randomUUID(), body.sessionToken, body.demandId, body.officeKey)
     .run();
 
-  return c.json({
-    correct: true,
-    explanation: demand.quiz_explanation,
-  });
+  return c.json({ correct: true, explanation: demand.quiz_explanation });
 });
 
 app.post("/api/proposals", async (c) => {
@@ -1398,10 +1734,6 @@ app.post("/api/proposals", async (c) => {
     baselineSource?: string;
     steelmanTradeoff?: string;
     guardrail?: string;
-    quizQuestion?: string;
-    quizOptions?: string[];
-    quizCorrectIndex?: number;
-    quizExplanation?: string;
   } | null;
 
   if (!body?.sessionToken || !body.officeKey || !body.officeType || !body.tier) {
@@ -1409,12 +1741,11 @@ app.post("/api/proposals", async (c) => {
   }
   if (!body.title?.trim() || !body.deliverable?.trim() || !body.metricTarget?.trim() || !body.steelmanTradeoff?.trim()) {
     return c.json(
-      { error: "Title, concrete deliverable, measurable metric target, and honest steelman tradeoff are all required." },
+      { error: "Title, concrete deliverable, measurable metric target, and honest steelman tradeoff are required." },
       400
     );
   }
 
-  // Require at least 1 cleared brief before proposing a new demand (anti-spam / education gate)
   const clearedCount = await c.env.DB.prepare(
     `SELECT COUNT(*) AS n FROM brief_completions WHERE session_token = ?`
   )
@@ -1423,25 +1754,17 @@ app.post("/api/proposals", async (c) => {
 
   if ((clearedCount?.n ?? 0) < 1) {
     return c.json(
-      { error: "Clear at least one 60-Second Tradeoff Brief before proposing a new District Contract demand." },
+      { error: "Clear at least one 60-Second Brief before proposing a new article." },
       403
     );
   }
 
   const id = `custom-${slugify(body.title)}-${crypto.randomUUID().slice(0, 6)}`;
-  const options =
-    Array.isArray(body.quizOptions) && body.quizOptions.length >= 2
-      ? body.quizOptions.map((o) => o.trim()).filter(Boolean)
-      : [
-          body.statutoryAuthority?.trim() || "This exact elected office",
-          "An unrelated branch of government",
-          "Private social media platforms",
-        ];
-  const correctIdx =
-    typeof body.quizCorrectIndex === "number" && body.quizCorrectIndex >= 0 && body.quizCorrectIndex < options.length
-      ? body.quizCorrectIndex
-      : 0;
-
+  const options = [
+    body.statutoryAuthority?.trim() || "This exact elected office",
+    "An unrelated branch of government",
+    "Private social media platforms",
+  ];
   const creatorHash = await sha256Hex(body.sessionToken);
 
   await c.env.DB.batch([
@@ -1451,7 +1774,7 @@ app.post("/api/proposals", async (c) => {
         statutory_authority, baseline_headline, baseline_detail, baseline_source,
         steelman_tradeoff, guardrail, quiz_question, quiz_options_json,
         quiz_correct_index, quiz_explanation, is_custom, created_by_hash
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?)`
     ).bind(
       id,
       body.officeKey,
@@ -1463,13 +1786,12 @@ app.post("/api/proposals", async (c) => {
       (body.statutoryAuthority?.trim() || `Direct statutory authority of ${body.officeKey}`).slice(0, 240),
       (body.baselineHeadline?.trim() || body.title.trim()).slice(0, 200),
       (body.baselineDetail?.trim() || body.deliverable.trim()).slice(0, 600),
-      (body.baselineSource?.trim() || "Constituent-Submitted Public Record Citation").slice(0, 200),
+      (body.baselineSource?.trim() || "Neighbor-Submitted Public Record Citation").slice(0, 200),
       body.steelmanTradeoff.trim().slice(0, 500),
-      (body.guardrail?.trim() || "Publicly audited 90-day benchmark with clear sunset review.").slice(0, 320),
-      (body.quizQuestion?.trim() || `Which office holds direct legal authority to enact "${body.title.trim()}"?`).slice(0, 240),
+      (body.guardrail?.trim() || "Publicly audited 90-day benchmark.").slice(0, 320),
+      `Which office holds direct legal authority to enact "${body.title.trim()}"?`.slice(0, 240),
       JSON.stringify(options),
-      correctIdx,
-      (body.quizExplanation?.trim() || `Authority rests directly with this office under its statutory jurisdiction.`).slice(0, 320),
+      `Authority rests directly with this office under its statutory jurisdiction.`,
       creatorHash
     ),
     c.env.DB.prepare(
@@ -1478,6 +1800,188 @@ app.post("/api/proposals", async (c) => {
   ]);
 
   return c.json({ ok: true, id }, 201);
+});
+
+// Log "Doing The Work Now" pre-election proof of work
+app.post("/api/work-logs", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as {
+    officeKey?: string;
+    candidateName?: string;
+    category?: WorkLogCategory;
+    title?: string;
+    summary?: string;
+    proofUrl?: string;
+    workDate?: string;
+  } | null;
+
+  const validCats: WorkLogCategory[] = [
+    "town_hall",
+    "drafted_bill",
+    "lawmaker_meeting",
+    "budget_audit",
+    "public_tool",
+  ];
+  if (
+    !body?.officeKey ||
+    !body.candidateName?.trim() ||
+    !body.category ||
+    !validCats.includes(body.category) ||
+    !body.title?.trim() ||
+    !body.summary?.trim() ||
+    !body.proofUrl?.trim()
+  ) {
+    return c.json(
+      { error: "Candidate name, work category, title, summary, and primary-source URL are required." },
+      400
+    );
+  }
+  const url = safeHttpUrl(body.proofUrl);
+  if (!url) {
+    return c.json({ error: "Enter a valid https:// proof link (bill text, livestream, recording, or audit)." }, 400);
+  }
+
+  const workDate =
+    body.workDate && /^\d{4}-\d{2}-\d{2}$/.test(body.workDate)
+      ? body.workDate
+      : new Date().toISOString().slice(0, 10);
+
+  await c.env.DB.prepare(
+    `INSERT INTO candidate_work_logs (id, office_key, candidate_name, category, title, summary, proof_url, work_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      crypto.randomUUID(),
+      body.officeKey,
+      body.candidateName.trim().slice(0, 120),
+      body.category,
+      body.title.trim().slice(0, 140),
+      body.summary.trim().slice(0, 500),
+      url,
+      workDate
+    )
+    .run();
+
+  return c.json({ ok: true }, 201);
+});
+
+// Draft a candidate onto your local ballot roster (deduplicated per session + seat)
+app.post("/api/draft", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as {
+    sessionToken?: string;
+    officeKey?: string;
+    candidateName?: string;
+    note?: string;
+    state?: string;
+  } | null;
+
+  if (!body?.sessionToken || !body.officeKey || !body.candidateName?.trim() || !body.state) {
+    return c.json({ error: "Missing draft pick fields." }, 400);
+  }
+
+  const sessionHash = await sha256Hex(body.sessionToken);
+  await c.env.DB.prepare(
+    `INSERT INTO seat_draft_picks (id, session_hash, office_key, candidate_name, note, state, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+     ON CONFLICT(session_hash, office_key) DO UPDATE SET
+       candidate_name = excluded.candidate_name,
+       note = excluded.note,
+       updated_at = datetime('now')`
+  )
+    .bind(
+      crypto.randomUUID(),
+      sessionHash,
+      body.officeKey,
+      body.candidateName.trim().slice(0, 120),
+      body.note?.trim().slice(0, 240) || null,
+      body.state.toUpperCase()
+    )
+    .run();
+
+  const cnt = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM seat_draft_picks WHERE office_key = ? AND candidate_name = ?`
+  )
+    .bind(body.officeKey, body.candidateName.trim())
+    .first<{ n: number }>();
+
+  return c.json({ ok: true, neighborDraftCount: cnt?.n ?? 0 });
+});
+
+// Publish a shareable Personal Ballot Roster ("Who Are You Voting For?")
+app.post("/api/rosters", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as {
+    authorName?: string;
+    cityLabel?: string;
+    state?: string;
+    tractName?: string | null;
+    headlineNote?: string | null;
+    picks?: RosterPick[];
+  } | null;
+
+  if (!body?.authorName?.trim() || !body.cityLabel?.trim() || !body.state || !Array.isArray(body.picks) || body.picks.length === 0) {
+    return c.json({ error: "Draft at least one seat and enter your name to publish your roster." }, 400);
+  }
+
+  const slug = generateCode(body.state);
+  const cleanPicks = body.picks.slice(0, 15).map((p) => ({
+    officeKey: String(p.officeKey),
+    tier: p.tier,
+    officeType: p.officeType,
+    jurisdictionName: String(p.jurisdictionName).slice(0, 140),
+    candidateName: String(p.candidateName).slice(0, 120),
+    party: p.party ? String(p.party).slice(0, 40) : null,
+    reason: p.reason ? String(p.reason).trim().slice(0, 220) : "",
+    marginVotes: typeof p.marginVotes === "number" ? p.marginVotes : null,
+  }));
+
+  await c.env.DB.prepare(
+    `INSERT INTO shared_rosters (slug, author_name, city_label, state, tract_name, headline_note, picks_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      slug,
+      body.authorName.trim().slice(0, 80),
+      body.cityLabel.trim().slice(0, 120),
+      body.state.toUpperCase(),
+      body.tractName ? body.tractName.slice(0, 80) : null,
+      body.headlineNote ? body.headlineNote.trim().slice(0, 260) : null,
+      JSON.stringify(cleanPicks)
+    )
+    .run();
+
+  return c.json({ ok: true, slug }, 201);
+});
+
+app.get("/api/rosters/:slug", async (c) => {
+  const slug = c.req.param("slug").toUpperCase().trim();
+  const row = await c.env.DB.prepare(`SELECT * FROM shared_rosters WHERE slug = ? LIMIT 1`)
+    .bind(slug)
+    .first<{
+      slug: string;
+      author_name: string;
+      city_label: string;
+      state: string;
+      tract_name: string | null;
+      headline_note: string | null;
+      picks_json: string;
+      created_at: string;
+    }>();
+
+  if (!row) {
+    return c.json({ error: "Ballot roster not found." }, 404);
+  }
+
+  const roster: SharedRoster = {
+    slug: row.slug,
+    authorName: row.author_name,
+    cityLabel: row.city_label,
+    state: row.state,
+    tractName: row.tract_name,
+    headlineNote: row.headline_note,
+    picks: JSON.parse(row.picks_json) as RosterPick[],
+    createdAt: row.created_at,
+  };
+
+  return c.json({ roster });
 });
 
 app.post("/api/verify/start", async (c) => {
@@ -1514,7 +2018,6 @@ app.post("/api/verify/start", async (c) => {
     return c.json({ error: "Complete all verification fields before requesting your code." }, 400);
   }
 
-  // Enforce Proof of Understanding server-side!
   const cleared = await c.env.DB.prepare(
     `SELECT id FROM brief_completions WHERE session_token = ? AND demand_id = ? AND office_key = ? LIMIT 1`
   )
@@ -1523,16 +2026,14 @@ app.post("/api/verify/start", async (c) => {
 
   if (!cleared) {
     return c.json(
-      { error: "Complete the 60-Second Tradeoff Brief for this demand before locking your leverage." },
+      { error: "Complete the 60-Second Brief for this article before pledging your vote." },
       403
     );
   }
 
   const channel: "email" | "sms" = body.contactChannel === "sms" ? "sms" : "email";
   const normalizedContact =
-    channel === "sms"
-      ? body.contact.replace(/[^0-9+]/g, "")
-      : body.contact.trim().toLowerCase();
+    channel === "sms" ? body.contact.replace(/[^0-9+]/g, "") : body.contact.trim().toLowerCase();
 
   if (channel === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedContact)) {
     return c.json({ error: "Enter a valid email address." }, 400);
@@ -1576,10 +2077,9 @@ app.post("/api/verify/start", async (c) => {
     )
     .run();
 
-  // Attempt live external delivery ONLY when real provider secrets are configured
   let deliveryMode: "resend_email" | "twilio_sms" | "direct_session_otp" = "direct_session_otp";
   let deliveryNote =
-    "Live Twilio SMS & L2/TargetSmart voter-file API keys are not yet attached to this Worker environment. Your pledge is cryptographically deduplicated via SHA-256 + Census street geocoding and labeled 'Geocoded + Direct OTP' until commercial voter-file keys are enabled.";
+    "Carrier SMS & L2/TargetSmart voter-file keys are not attached yet. Your pledge is cryptographically deduplicated via SHA-256 + Census street geocoding until commercial voter-file keys are configured.";
 
   if (channel === "email" && c.env.RESEND_API_KEY) {
     const r = await fetch("https://api.resend.com/emails", {
@@ -1592,7 +2092,7 @@ app.post("/api/verify/start", async (c) => {
         from: "Senseocracy Verification <verify@senseocracy.org>",
         to: [normalizedContact],
         subject: `Your Senseocracy Verification Code: ${otp}`,
-        text: `Enter ${otp} to lock your verified leverage for ${body.jurisdictionName}. Expires in 15 minutes.`,
+        text: `Enter ${otp} to lock your verified pledge for ${body.jurisdictionName}. Expires in 15 minutes.`,
       }),
     });
     if (r.ok) {
@@ -1646,9 +2146,7 @@ app.post("/api/verify/confirm", async (c) => {
     return c.json({ error: "Enter the 6-digit verification code." }, 400);
   }
 
-  const ch = await c.env.DB.prepare(
-    `SELECT * FROM verification_challenges WHERE id = ? LIMIT 1`
-  )
+  const ch = await c.env.DB.prepare(`SELECT * FROM verification_challenges WHERE id = ? LIMIT 1`)
     .bind(body.challengeId)
     .first<{
       id: string;
@@ -1668,25 +2166,21 @@ app.post("/api/verify/confirm", async (c) => {
       verified_at: string | null;
     }>();
 
-  if (!ch) {
-    return c.json({ error: "Verification session not found. Please restart verification." }, 404);
-  }
-  if (ch.verified_at) {
-    return c.json({ error: "This verification code has already been used." }, 409);
-  }
+  if (!ch) return c.json({ error: "Verification session not found." }, 404);
+  if (ch.verified_at) return c.json({ error: "This verification code has already been used." }, 409);
   if (new Date(ch.expires_at).getTime() < Date.now()) {
     return c.json({ error: "This verification code expired. Request a fresh code." }, 410);
   }
 
   const suppliedHash = await sha256Hex(`${ch.id}:${body.otp.trim()}`);
   if (!constantTimeEqual(suppliedHash, ch.otp_hash)) {
-    return c.json({ error: "Incorrect 6-digit code. Check the code and try again." }, 400);
+    return c.json({ error: "Incorrect 6-digit code." }, 400);
   }
 
   const verificationTier = c.env.L2_API_KEY
     ? "twilio_sms_l2_verified"
     : "otp_geocoded_self_attested";
-  const referralCode = generateReferralCode(ch.state);
+  const referralCode = generateCode(ch.state);
 
   const existingPledge = await c.env.DB.prepare(
     `SELECT id, referral_code FROM verified_pledges WHERE voter_hash = ? AND office_key = ? AND demand_id = ? LIMIT 1`
@@ -1761,18 +2255,20 @@ app.post("/api/candidates/commit", async (c) => {
     demandIds?: string[];
     actionPlanSummary?: string;
     actionPlanUrl?: string;
+    policyWillPass?: string;
+    policyWillVeto?: string;
+    weeklyTownHallPledged?: boolean;
+    townHallScheduleUrl?: string;
   } | null;
 
   if (
     !body?.officeKey ||
     !body.candidateName?.trim() ||
     !body.campaignEmail?.trim() ||
-    !Array.isArray(body.demandIds) ||
-    body.demandIds.length === 0 ||
     !body.actionPlanSummary?.trim()
   ) {
     return c.json(
-      { error: "Candidate name, campaign email, at least one selected demand, and a 90-day action plan are required." },
+      { error: "Candidate name, campaign email, and a concrete 90-day plan are required." },
       400
     );
   }
@@ -1784,38 +2280,63 @@ app.post("/api/candidates/commit", async (c) => {
 
   const domain = email.split("@")[1] || "";
   const emailHash = await sha256Hex(email);
+  const demandIds = Array.isArray(body.demandIds) ? body.demandIds.slice(0, 6) : [];
+  const nameClean = body.candidateName.trim().slice(0, 120);
+  const partyClean = (body.party?.trim() || "Independent").slice(0, 40);
+  const campUrl = safeHttpUrl(body.campaignUrl);
 
-  const safeUrl = (raw?: string): string | null => {
-    if (!raw?.trim()) return null;
-    try {
-      const u = new URL(raw.trim());
-      if (u.protocol === "https:" || u.protocol === "http:") return u.toString();
-      return null;
-    } catch {
-      return null;
-    }
-  };
-
-  await c.env.DB.prepare(
-    `INSERT INTO candidate_commitments (
-      id, office_key, candidate_name, party, campaign_email_hash, campaign_domain,
-      campaign_url, demand_ids_json, action_plan_summary, action_plan_url, status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'publicly_committed')`
-  )
-    .bind(
+  const stmts = [
+    c.env.DB.prepare(
+      `INSERT INTO candidate_profiles_live (
+        id, office_key, candidate_name, candidate_name_norm, party, campaign_email_hash,
+        campaign_url, policy_will_pass, policy_will_veto, weekly_town_hall_pledged, town_hall_schedule_url, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+      ON CONFLICT(office_key, candidate_name_norm) DO UPDATE SET
+        party = excluded.party,
+        campaign_url = COALESCE(excluded.campaign_url, candidate_profiles_live.campaign_url),
+        policy_will_pass = COALESCE(excluded.policy_will_pass, candidate_profiles_live.policy_will_pass),
+        policy_will_veto = COALESCE(excluded.policy_will_veto, candidate_profiles_live.policy_will_veto),
+        weekly_town_hall_pledged = excluded.weekly_town_hall_pledged,
+        town_hall_schedule_url = COALESCE(excluded.town_hall_schedule_url, candidate_profiles_live.town_hall_schedule_url),
+        updated_at = datetime('now')`
+    ).bind(
       crypto.randomUUID(),
       body.officeKey,
-      body.candidateName.trim().slice(0, 120),
-      (body.party?.trim() || "Independent").slice(0, 40),
+      nameClean,
+      normName(nameClean),
+      partyClean,
       emailHash,
-      domain.slice(0, 100),
-      safeUrl(body.campaignUrl),
-      JSON.stringify(body.demandIds.slice(0, 6)),
-      body.actionPlanSummary.trim().slice(0, 800),
-      safeUrl(body.actionPlanUrl)
-    )
-    .run();
+      campUrl,
+      body.policyWillPass?.trim().slice(0, 500) || null,
+      body.policyWillVeto?.trim().slice(0, 500) || null,
+      body.weeklyTownHallPledged ? 1 : 0,
+      safeHttpUrl(body.townHallScheduleUrl)
+    ),
+  ];
 
+  if (demandIds.length > 0) {
+    stmts.push(
+      c.env.DB.prepare(
+        `INSERT INTO candidate_commitments (
+          id, office_key, candidate_name, party, campaign_email_hash, campaign_domain,
+          campaign_url, demand_ids_json, action_plan_summary, action_plan_url, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'publicly_committed')`
+      ).bind(
+        crypto.randomUUID(),
+        body.officeKey,
+        nameClean,
+        partyClean,
+        emailHash,
+        domain.slice(0, 100),
+        campUrl,
+        JSON.stringify(demandIds),
+        body.actionPlanSummary.trim().slice(0, 800),
+        safeHttpUrl(body.actionPlanUrl)
+      )
+    );
+  }
+
+  await c.env.DB.batch(stmts);
   return c.json({ ok: true }, 201);
 });
 
@@ -1830,20 +2351,13 @@ app.post("/api/receipts", async (c) => {
   } | null;
 
   if (!body?.officeKey || !body.demandId || !body.officialName?.trim() || !body.summary?.trim() || !body.proofUrl?.trim()) {
-    return c.json({ error: "All accountability receipt fields including primary-source proof URL are required." }, 400);
+    return c.json({ error: "All accountability receipt fields including primary-source URL are required." }, 400);
   }
   if (!["in_progress", "delivered", "broken"].includes(body.status || "")) {
     return c.json({ error: "Status must be in_progress, delivered, or broken." }, 400);
   }
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(body.proofUrl.trim());
-    if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
-      return c.json({ error: "Proof URL must use https:// or http://." }, 400);
-    }
-  } catch {
-    return c.json({ error: "Enter a valid primary-source proof URL (bill, roll call, or CSV budget link)." }, 400);
-  }
+  const url = safeHttpUrl(body.proofUrl);
+  if (!url) return c.json({ error: "Enter a valid https:// proof URL." }, 400);
 
   await c.env.DB.prepare(
     `INSERT INTO accountability_receipts (id, office_key, demand_id, official_name, status, summary, proof_url)
@@ -1856,7 +2370,7 @@ app.post("/api/receipts", async (c) => {
       body.officialName.trim().slice(0, 120),
       body.status,
       body.summary.trim().slice(0, 500),
-      parsedUrl.toString()
+      url
     )
     .run();
 

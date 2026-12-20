@@ -5,13 +5,19 @@ import type {
   PolicyDemand,
   PowerMapResponse,
   PowerStackOffice,
+  RosterPick,
+  SharedRoster,
 } from "../shared/types";
 import {
   fetchHealth,
   fetchOfficeDetail,
+  fetchSharedRoster,
   getSessionToken,
   getStoredRefCode,
+  loadLocalDraftPicks,
   lookupPowerMap,
+  saveDraftPick,
+  saveLocalDraftPicks,
 } from "./lib/api";
 import { TopNav } from "./components/TopNav";
 import { AddressHero } from "./components/AddressHero";
@@ -20,35 +26,45 @@ import { ContractWorkspace } from "./components/ContractWorkspace";
 import { TradeoffBriefModal } from "./components/TradeoffBriefModal";
 import { VerifyLeverageModal } from "./components/VerifyLeverageModal";
 import { ShareCardModal } from "./components/ShareCardModal";
+import { RosterShareModal } from "./components/RosterShareModal";
+import { SharedRosterView } from "./components/SharedRosterView";
 import { LeverageRadar } from "./components/LeverageRadar";
 import { MechanismView } from "./components/MechanismView";
 
 export function App() {
   const sessionToken = useMemo(() => getSessionToken(), []);
 
-  const [activeView, setActiveView] = useState<"power-map" | "radar" | "mechanism">("power-map");
+  const [activeView, setActiveView] = useState<"power-map" | "radar" | "mechanism" | "roster">(
+    "power-map"
+  );
   const [health, setHealth] = useState<HealthStats | null>(null);
 
-  // Clean 3-Act Flow:
-  // Act I   -> !powerMap (Front Page + Address Lookup)
-  // Act II  -> powerMap && !selectedOfficeKey (Your Street Ballot Sheet)
-  // Act III -> powerMap && selectedOfficeKey (The Public Contract Charter)
+  // Shared Roster View (?roster=WA-XXXXXX)
+  const [sharedRoster, setSharedRoster] = useState<SharedRoster | null>(null);
+
+  // Local Ballot Draft Roster Picks
+  const [draftPicks, setDraftPicks] = useState<Record<string, RosterPick>>(() =>
+    loadLocalDraftPicks()
+  );
+
+  // 3-Act Flow
   const [powerMap, setPowerMap] = useState<PowerMapResponse | null>(null);
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [selectedOfficeKey, setSelectedOfficeKey] = useState<string | null>(null);
 
-  // Selected Office Detail State
+  // Selected Office Detail
   const [officeDetail, setOfficeDetail] = useState<OfficeDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
-  // Active Modals
+  // Modals
   const [briefDemand, setBriefDemand] = useState<PolicyDemand | null>(null);
   const [verifyDemand, setVerifyDemand] = useState<PolicyDemand | null>(null);
   const [shareState, setShareState] = useState<{
     topDemand: PolicyDemand | null;
     referralCode?: string | null;
   } | null>(null);
+  const [showRosterModal, setShowRosterModal] = useState(false);
 
   const loadHealth = useCallback(async () => {
     try {
@@ -62,12 +78,33 @@ export function App() {
   useEffect(() => {
     getStoredRefCode();
     void loadHealth();
+
+    // Check for ?roster=<slug> shared friend link
+    const params = new URLSearchParams(window.location.search);
+    const slug = params.get("roster");
+    if (slug) {
+      fetchSharedRoster(slug)
+        .then((res) => {
+          setSharedRoster(res.roster);
+          setActiveView("roster");
+        })
+        .catch(() => {
+          // Invalid slug falls back cleanly to Front Page
+        });
+    }
   }, [loadHealth]);
 
   const selectedOffice: PowerStackOffice | null = useMemo(() => {
     if (!powerMap || !selectedOfficeKey) return null;
     return powerMap.offices.find((o) => o.officeKey === selectedOfficeKey) || null;
   }, [powerMap, selectedOfficeKey]);
+
+  const streetDraftPicks: RosterPick[] = useMemo(() => {
+    if (!powerMap) return Object.values(draftPicks);
+    return powerMap.offices
+      .map((o) => draftPicks[o.officeKey])
+      .filter((p): p is RosterPick => Boolean(p));
+  }, [powerMap, draftPicks]);
 
   const loadOfficeDetail = useCallback(
     async (office: PowerStackOffice) => {
@@ -103,7 +140,6 @@ export function App() {
     try {
       const data = await lookupPowerMap(address);
       setPowerMap(data);
-      // Land on Act II (Your Clean Street Ballot Sheet) so the user calmly sees all 10 layers first!
       setSelectedOfficeKey(null);
       setOfficeDetail(null);
       setActiveView("power-map");
@@ -118,6 +154,41 @@ export function App() {
   function handleSelectOffice(office: PowerStackOffice) {
     setSelectedOfficeKey(office.officeKey);
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function handleDraftPick(candidateName: string, party?: string | null) {
+    if (!selectedOffice) return;
+    const nextPick: RosterPick = {
+      officeKey: selectedOffice.officeKey,
+      tier: selectedOffice.tier,
+      officeType: selectedOffice.officeType,
+      jurisdictionName: selectedOffice.jurisdictionName,
+      candidateName,
+      party: party ?? null,
+      reason: draftPicks[selectedOffice.officeKey]?.reason || "",
+      marginVotes: selectedOffice.marginVotes,
+    };
+    const nextMap = { ...draftPicks, [selectedOffice.officeKey]: nextPick };
+    setDraftPicks(nextMap);
+    saveLocalDraftPicks(nextMap);
+
+    await saveDraftPick({
+      sessionToken,
+      officeKey: selectedOffice.officeKey,
+      candidateName,
+      note: nextPick.reason,
+      state: selectedOffice.state,
+    }).catch(() => {});
+  }
+
+  function handleUpdatePickReason(officeKey: string, reason: string) {
+    setDraftPicks((prev) => {
+      const existing = prev[officeKey];
+      if (!existing) return prev;
+      const next = { ...prev, [officeKey]: { ...existing, reason } };
+      saveLocalDraftPicks(next);
+      return next;
+    });
   }
 
   async function handleRefreshAfterMutation() {
@@ -147,6 +218,7 @@ export function App() {
           window.scrollTo({ top: 0, behavior: "smooth" });
         }}
         health={health}
+        draftCount={streetDraftPicks.length}
         hasAddress={Boolean(powerMap)}
         onResetAddress={() => {
           setPowerMap(null);
@@ -154,9 +226,26 @@ export function App() {
           setSelectedOfficeKey(null);
           setLookupError(null);
         }}
+        onOpenMyRoster={() => {
+          if (powerMap && streetDraftPicks.length > 0) {
+            setShowRosterModal(true);
+          }
+        }}
       />
 
       <main className="flex-1">
+        {activeView === "roster" && sharedRoster && (
+          <SharedRosterView
+            roster={sharedRoster}
+            onBuildOwnRoster={() => {
+              window.history.replaceState({}, "", "/");
+              setSharedRoster(null);
+              setActiveView("power-map");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          />
+        )}
+
         {/* ACT I: Front Page */}
         {activeView === "power-map" && !powerMap && (
           <AddressHero
@@ -171,11 +260,12 @@ export function App() {
           />
         )}
 
-        {/* ACT II: Your Street Ballot Sheet */}
+        {/* ACT II: Your Street Ballot Draft Board */}
         {activeView === "power-map" && powerMap && !selectedOffice && (
           <PowerStackPanel
             location={powerMap.location}
             offices={powerMap.offices}
+            draftPicks={draftPicks}
             onSelectOffice={handleSelectOffice}
             voterLinks={powerMap.voterLinks}
             onChangeAddress={() => {
@@ -183,10 +273,11 @@ export function App() {
               setOfficeDetail(null);
               setSelectedOfficeKey(null);
             }}
+            onOpenRosterShare={() => setShowRosterModal(true)}
           />
         )}
 
-        {/* ACT III: Selected District Public Contract Charter */}
+        {/* ACT III: Seat Scouting Room & Swing-Vote Contract */}
         {activeView === "power-map" && powerMap && selectedOffice && (
           <ContractWorkspace
             office={selectedOffice}
@@ -196,6 +287,8 @@ export function App() {
             loading={detailLoading}
             sessionToken={sessionToken}
             stateFogPoints={powerMap.fogPoints}
+            currentPick={draftPicks[selectedOffice.officeKey] || null}
+            onDraftPick={handleDraftPick}
             onBackToBallot={() => {
               setSelectedOfficeKey(null);
               window.scrollTo({ top: 0, behavior: "smooth" });
@@ -204,6 +297,10 @@ export function App() {
             onOpenBrief={(demand) => setBriefDemand(demand)}
             onOpenVerify={(demand) => setVerifyDemand(demand)}
             onOpenShare={(topDemand) => setShareState({ topDemand })}
+            onOpenRosterShare={() => {
+              if (streetDraftPicks.length > 0) setShowRosterModal(true);
+              else setShareState({ topDemand: officeDetail?.demands[0] ?? null });
+            }}
             onRefresh={handleRefreshAfterMutation}
           />
         )}
@@ -236,15 +333,15 @@ export function App() {
           <div className="flex items-baseline gap-3">
             <span className="font-editorial text-[17px] text-white">Senseocracy</span>
             <span className="text-[#E53E3E] text-[10px]">★</span>
-            <span>Public election records · U.S. Census Geocoder · Zero synthetic data</span>
+            <span>FEC filings · U.S. Census Geocoder · 119th Congress roll calls · Zero fake scores</span>
           </div>
           <div className="font-mono-num text-[11px] uppercase tracking-[0.12em] text-[#9BB0CE]">
-            U.S. Local, State &amp; Federal Public Contracts
+            Draft Your Government
           </div>
         </div>
       </footer>
 
-      {/* Reading Sheet & Pledge Modals */}
+      {/* Modals */}
       {briefDemand && selectedOffice && (
         <TradeoffBriefModal
           office={selectedOffice}
@@ -296,6 +393,15 @@ export function App() {
           topDemand={shareState.topDemand}
           referralCode={shareState.referralCode}
           onClose={() => setShareState(null)}
+        />
+      )}
+
+      {showRosterModal && powerMap && streetDraftPicks.length > 0 && (
+        <RosterShareModal
+          location={powerMap.location}
+          picks={streetDraftPicks}
+          onUpdatePickReason={handleUpdatePickReason}
+          onClose={() => setShowRosterModal(false)}
         />
       )}
     </div>

@@ -5,10 +5,15 @@ import type {
   OfficeType,
   PowerMapResponse,
   RadarRow,
+  RosterPick,
+  ScoutingSpecimen,
+  SharedRoster,
   Tier,
+  WorkLogCategory,
 } from "../../shared/types";
 
 const SESSION_KEY = "senseocracy_session_token_v1";
+const ROSTER_LOCAL_KEY = "senseocracy_draft_roster_v1";
 
 export function getSessionToken(): string {
   try {
@@ -36,6 +41,24 @@ export function getStoredRefCode(): string | null {
   }
 }
 
+export function loadLocalDraftPicks(): Record<string, RosterPick> {
+  try {
+    const raw = localStorage.getItem(ROSTER_LOCAL_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, RosterPick>;
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalDraftPicks(picks: Record<string, RosterPick>): void {
+  try {
+    localStorage.setItem(ROSTER_LOCAL_KEY, JSON.stringify(picks));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -53,6 +76,10 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
 
 export function fetchHealth(): Promise<HealthStats> {
   return apiFetch<HealthStats>("/api/health");
+}
+
+export function fetchSpecimen(): Promise<{ specimen: ScoutingSpecimen | null }> {
+  return apiFetch<{ specimen: ScoutingSpecimen | null }>("/api/specimen");
 }
 
 export function lookupPowerMap(address: string): Promise<PowerMapResponse> {
@@ -115,6 +142,52 @@ export function createProposal(payload: {
   });
 }
 
+export function submitWorkLog(payload: {
+  officeKey: string;
+  candidateName: string;
+  category: WorkLogCategory;
+  title: string;
+  summary: string;
+  proofUrl: string;
+  workDate?: string;
+}): Promise<{ ok: boolean }> {
+  return apiFetch("/api/work-logs", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function saveDraftPick(payload: {
+  sessionToken: string;
+  officeKey: string;
+  candidateName: string;
+  note?: string;
+  state: string;
+}): Promise<{ ok: boolean; neighborDraftCount: number }> {
+  return apiFetch("/api/draft", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function publishSharedRoster(payload: {
+  authorName: string;
+  cityLabel: string;
+  state: string;
+  tractName?: string | null;
+  headlineNote?: string | null;
+  picks: RosterPick[];
+}): Promise<{ ok: boolean; slug: string }> {
+  return apiFetch("/api/rosters", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchSharedRoster(slug: string): Promise<{ roster: SharedRoster }> {
+  return apiFetch<{ roster: SharedRoster }>(`/api/rosters/${encodeURIComponent(slug)}`);
+}
+
 export function startVerification(payload: {
   sessionToken: string;
   voterName: string;
@@ -173,6 +246,10 @@ export function submitCandidateCommitment(payload: {
   demandIds: string[];
   actionPlanSummary: string;
   actionPlanUrl?: string;
+  policyWillPass?: string;
+  policyWillVeto?: string;
+  weeklyTownHallPledged?: boolean;
+  townHallScheduleUrl?: string;
 }): Promise<{ ok: boolean }> {
   return apiFetch("/api/candidates/commit", {
     method: "POST",
@@ -225,8 +302,17 @@ export function formatUsdCompact(n: number | null | undefined): string {
   if (abs >= 1e12) return `${sign}$${(abs / 1e12).toFixed(2)}T`;
   if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
   if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(1)}M`;
+  if (abs >= 1e3) return `${sign}$${Math.round(abs / 1e3).toLocaleString("en-US")}K`;
   return `${sign}$${Math.round(abs).toLocaleString("en-US")}`;
 }
+
+export const WORK_CATEGORY_LABEL: Record<WorkLogCategory, string> = {
+  town_hall: "Open Town Hall",
+  drafted_bill: "Drafted Legislation",
+  lawmaker_meeting: "Meeting w/ Sitting Official",
+  budget_audit: "Public Budget Audit",
+  public_tool: "Civic Tool / Deliverable",
+};
 
 export const TIER_META: Record<
   Tier,
@@ -235,19 +321,19 @@ export const TIER_META: Record<
   local: {
     label: "Local",
     heading: "Local · Closest to Home",
-    note: "School boards, cities, and counties — where one organized neighborhood flips the race.",
-    typicalMargin: "200 – 2,500 votes",
+    note: "School boards, mayors, city councils & counties — where 4,000–5,000 (or fewer) neighbors decide the seat.",
+    typicalMargin: "200 – 5,000 votes",
   },
   state: {
     label: "State",
     heading: "State · Where Most Laws Live",
-    note: "Legislatures and governors controlling healthcare billing, housing zoning, utilities, and licensing.",
+    note: "State House, State Senate & Governor — controlling housing, healthcare billing, utilities, and schools.",
     typicalMargin: "2,000 – 25,000 votes",
   },
   national: {
     label: "Federal",
     heading: "Federal · Congress & White House",
-    note: "U.S. House, U.S. Senate, and your state's electoral margin — audited against live roll-call votes.",
+    note: "U.S. House (~765K residents/seat vs. 33K in 1790), U.S. Senate & Electoral Margin — tracked against FEC money & roll calls.",
     typicalMargin: "15,000 – 150,000+ votes",
   },
 };

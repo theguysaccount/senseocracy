@@ -11,6 +11,13 @@ export type OfficeType =
   | "us_senate"
   | "president";
 
+export type WorkLogCategory =
+  | "town_hall"
+  | "drafted_bill"
+  | "lawmaker_meeting"
+  | "budget_audit"
+  | "public_tool";
+
 export interface CandidateResult {
   name: string;
   party: string;
@@ -62,6 +69,9 @@ export interface PowerStackOffice {
   thresholdPct: number | null;
   status: "building" | "tipping_point" | "contract_locked" | "margin_pending";
   candidateCommitmentCount: number;
+  candidateCount: number;
+  totalCampaignRaised: number | null;
+  totalPacAdSpend: number | null;
   schoolFinance?: SchoolFinanceProfile | null;
 }
 
@@ -149,6 +159,17 @@ export interface PolicyDemand {
   } | null;
 }
 
+export interface CandidateWorkLog {
+  id: string;
+  officeKey: string;
+  candidateName: string;
+  category: WorkLogCategory;
+  title: string;
+  summary: string;
+  proofUrl: string;
+  workDate: string;
+}
+
 export interface CandidateLedgerRow {
   name: string;
   party: string;
@@ -160,6 +181,24 @@ export interface CandidateLedgerRow {
   actionPlanUrl: string | null;
   campaignUrl: string | null;
   signedAt: string | null;
+  // Real FEC 2026 Campaign Finance & Super PAC Political Ad Spend
+  totalReceipts: number | null;
+  totalDisbursements: number | null;
+  individualSharePct: number | null;
+  pacSupportSpend: number;
+  pacOpposeSpend: number;
+  coverageEndDate: string | null;
+  // Real 119th Congress Floor-Vote Participation
+  attendancePct: number | null;
+  votesCast: number | null;
+  totalVotesRecorded: number | null;
+  // Live "Doing The Work Now" + Weekly Town Hall + Policy Slate
+  policyWillPass: string | null;
+  policyWillVeto: string | null;
+  weeklyTownHallPledged: boolean;
+  townHallScheduleUrl: string | null;
+  workLogs: CandidateWorkLog[];
+  neighborDraftCount: number;
 }
 
 export interface CongressVoteRecord {
@@ -239,6 +278,8 @@ export interface HealthStats {
   activeDistricts: number;
   totalCommitments: number;
   totalReceipts: number;
+  totalRosters: number;
+  totalWorkLogs: number;
   tightestRace: {
     officeLabel: string;
     state: string;
@@ -246,4 +287,46 @@ export interface HealthStats {
     electionYear: number;
   } | null;
   treasury: TreasurySnapshot | null;
+}
+
+export interface ScoutingSpecimen {
+  officeKey: string;
+  jurisdictionName: string;
+  state: string;
+  electionYear: number;
+  marginVotes: number;
+  winnerName: string;
+  winnerParty: string | null;
+  runnerUpName: string | null;
+  totalReceipts: number;
+  individualSharePct: number | null;
+  pacTotalSpend: number;
+  attendancePct: number | null;
+  votesCast: number | null;
+  totalVotesRecorded: number | null;
+  verifiedBlocCount: number;
+  workLogCount: number;
+  weeklyTownHallPledged: boolean;
+}
+
+export interface RosterPick {
+  officeKey: string;
+  tier: Tier;
+  officeType: OfficeType;
+  jurisdictionName: string;
+  candidateName: string; // actual candidate name OR "HOLDING_OUT"
+  party?: string | null;
+  reason?: string;
+  marginVotes?: number | null;
+}
+
+export interface SharedRoster {
+  slug: string;
+  authorName: string;
+  cityLabel: string;
+  state: string;
+  tractName: string | null;
+  headlineNote: string | null;
+  picks: RosterPick[];
+  createdAt: string;
 }
