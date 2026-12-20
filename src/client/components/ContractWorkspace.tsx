@@ -1,21 +1,10 @@
 import { useState } from "react";
 import {
-  BookOpenCheck,
-  CheckCircle2,
-  ClipboardList,
+  ArrowLeft,
+  ArrowRight,
+  Check,
   ExternalLink,
-  FilePlus2,
-  Landmark,
   Loader2,
-  Lock,
-  Map as MapIcon,
-  Plus,
-  Scale,
-  Share2,
-  ShieldAlert,
-  ShieldCheck,
-  Sparkles,
-  UserCheck,
   X,
 } from "lucide-react";
 import type {
@@ -30,6 +19,7 @@ import {
   formatNum,
   formatUsdCompact,
   OFFICE_TYPE_LABEL,
+  ROMAN,
   submitAccountabilityReceipt,
   submitCandidateCommitment,
   TIER_META,
@@ -38,32 +28,35 @@ import { PrecinctFogMap } from "./PrecinctFogMap";
 
 interface ContractWorkspaceProps {
   office: PowerStackOffice;
+  allOffices: PowerStackOffice[];
   location: GeocodedLocation;
   detail: OfficeDetailResponse | null;
   loading: boolean;
   sessionToken: string;
   stateFogPoints: FogPoint[];
+  onBackToBallot: () => void;
+  onSelectOffice: (office: PowerStackOffice) => void;
   onOpenBrief: (demand: PolicyDemand) => void;
   onOpenVerify: (demand: PolicyDemand) => void;
   onOpenShare: (topDemand: PolicyDemand | null) => void;
   onRefresh: () => Promise<void>;
 }
 
-type TabId = "contract" | "candidates" | "receipts" | "fog";
-
 export function ContractWorkspace({
   office,
+  allOffices,
   location,
   detail,
   loading,
   sessionToken,
   stateFogPoints,
+  onBackToBallot,
+  onSelectOffice,
   onOpenBrief,
   onOpenVerify,
   onOpenShare,
   onRefresh,
 }: ContractWorkspaceProps) {
-  const [tab, setTab] = useState<TabId>("contract");
   const [showPropose, setShowPropose] = useState(false);
   const [showCandidateForm, setShowCandidateForm] = useState(false);
   const [showReceiptForm, setShowReceiptForm] = useState(false);
@@ -99,12 +92,10 @@ export function ContractWorkspace({
   const [recSubmitting, setRecSubmitting] = useState(false);
   const [recError, setRecError] = useState<string | null>(null);
 
-  const meta = TIER_META[office.tier];
   const demands = detail?.demands ?? [];
   const top3Demands = demands.slice(0, 3);
   const clearedAny = demands.some((d) => d.clearedBySession);
-
-  const remainingToMargin =
+  const remaining =
     office.marginVotes !== null ? Math.max(office.marginVotes - office.verifiedBlocCount, 0) : null;
   const pctBar =
     office.thresholdPct !== null ? Math.min(Math.max(office.thresholdPct, 0), 100) : 0;
@@ -168,7 +159,6 @@ export function ContractWorkspace({
       setCandPlanUrl("");
       setCandDemandIds([]);
       setShowCandidateForm(false);
-      setTab("candidates");
       await onRefresh();
     } catch (err) {
       setCandError(err instanceof Error ? err.message : "Failed to record commitment.");
@@ -202,70 +192,83 @@ export function ContractWorkspace({
   }
 
   return (
-    <div className="space-y-4">
-      {/* Selected Office Telemetry Header */}
-      <div className="rounded-xl border border-slate-800 bg-[#0E131B] p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`inline-flex rounded border px-2 py-0.5 font-mono-num text-[10px] font-semibold uppercase tracking-wider ${meta.badgeClass}`}
-              >
-                {meta.label} · {OFFICE_TYPE_LABEL[office.officeType]}
-              </span>
-              <span className="font-mono-num text-[11px] text-slate-500">
-                {office.officeKey}
-              </span>
+    <div className="mx-auto max-w-4xl px-5 py-8 sm:px-8 sm:py-10">
+      {/* Clean Navigation Breadcrumb + Quick Office Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-6">
+        <button
+          type="button"
+          onClick={onBackToBallot}
+          className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#57534A] hover:text-[#171614] cursor-pointer"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          All {allOffices.length} offices on {location.matchedAddress.split(",")[0]}
+        </button>
+
+        <select
+          aria-label="Switch office on your street"
+          value={office.officeKey}
+          onChange={(e) => {
+            const next = allOffices.find((o) => o.officeKey === e.target.value);
+            if (next) onSelectOffice(next);
+          }}
+          className="border border-[#DCD5C7] bg-[#FDFCF9] px-3 py-1.5 text-[12px] text-[#171614] outline-none focus:border-[#171614]"
+        >
+          {allOffices.map((o) => (
+            <option key={o.officeKey} value={o.officeKey}>
+              {TIER_META[o.tier].label} · {OFFICE_TYPE_LABEL[o.officeType]} — {o.jurisdictionName}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* THE PUBLIC CONTRACT SHEET */}
+      <article className="double-rule-sheet border border-[#DCD5C7] bg-[#FDFCF9] px-6 py-8 sm:px-10 sm:py-10">
+        {/* Sheet Header */}
+        <div className="flex flex-wrap items-start justify-between gap-6 border-b border-[#E7E1D5] pb-7">
+          <div className="max-w-xl">
+            <div className="font-mono-num text-[11px] uppercase tracking-[0.14em] text-[#6B655B]">
+              {TIER_META[office.tier].label} Public Contract · {OFFICE_TYPE_LABEL[office.officeType]}
+              {office.electionYear ? ` · ${office.electionYear} Record` : ""}
             </div>
-            <h2 className="mt-2 font-display text-2xl font-bold text-white leading-tight">
+            <h1 className="mt-2 font-editorial text-[2rem] font-normal leading-[1.12] tracking-[-0.02em] text-[#171614] sm:text-[2.5rem]">
               {office.officeLabel}
-            </h2>
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
+            </h1>
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-[#57534A]">
               {office.incumbentName && (
                 <span>
                   {office.officeType === "president"
-                    ? `${office.electionYear || 2024} State Winner: `
-                    : "Current Officeholder: "}
-                  <strong className="text-slate-100">{office.incumbentName}</strong>
+                    ? `${office.electionYear || 2024} state winner: `
+                    : "Current officeholder: "}
+                  <strong className="font-medium text-[#171614]">{office.incumbentName}</strong>
                   {office.incumbentParty ? ` (${office.incumbentParty})` : ""}
                 </span>
               )}
               {office.incumbentEmail && (
                 <a
                   href={`mailto:${office.incumbentEmail}`}
-                  className="font-mono-num text-sky-300 hover:underline"
+                  className="font-mono-num text-[12px] text-[#57534A] underline decoration-[#C7BEB0] underline-offset-4 hover:text-[#171614]"
                 >
                   {office.incumbentEmail}
                 </a>
               )}
-              {office.sourceName && (
-                <span className="text-slate-500">
-                  Source:{" "}
-                  {office.sourceUrl ? (
-                    <a
-                      href={office.sourceUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-slate-400 underline decoration-slate-700 hover:text-slate-200"
-                    >
-                      {office.sourceName}
-                    </a>
-                  ) : (
-                    office.sourceName
-                  )}
-                </span>
-              )}
             </div>
+            {office.winnerName && office.runnerUpName && (
+              <p className="mt-2 text-[12px] text-[#7A7469]">
+                Last election ({office.electionYear}): {office.winnerName} (
+                {formatNum(office.winnerVotes)}) over {office.runnerUpName} (
+                {formatNum(office.runnerUpVotes)})
+                {office.sourceName ? ` — ${office.sourceName}` : ""}
+              </p>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap gap-2.5">
             <button
               type="button"
               onClick={() => onOpenShare(top3Demands[0] ?? null)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20 cursor-pointer"
+              className="border border-[#171614] bg-[#FDFCF9] px-3.5 py-2 text-[12px] font-medium text-[#171614] transition hover:bg-[#171614] hover:text-[#FDFCF9] cursor-pointer"
             >
-              <Share2 className="h-3.5 w-3.5" />
-              Recruit Your Block
+              Print / Share Block Notice
             </button>
             <button
               type="button"
@@ -273,492 +276,410 @@ export function ContractWorkspace({
                 setCandDemandIds(top3Demands.map((d) => d.id));
                 setShowCandidateForm(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#080B10] px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-slate-500 cursor-pointer"
+              className="border border-[#DCD5C7] bg-[#F5F2EB] px-3.5 py-2 text-[12px] font-medium text-[#171614] transition hover:border-[#171614] cursor-pointer"
             >
-              <UserCheck className="h-3.5 w-3.5 text-sky-400" />
               Candidate Sign-On
             </button>
           </div>
         </div>
 
-        {/* High-Gravity Margin vs. Verified Bloc Scorecard */}
-        <div className="mt-5 grid gap-3 sm:grid-cols-3">
-          <div className="rounded-lg border border-slate-800 bg-[#080B10] p-3.5">
-            <div className="font-mono-num text-[10px] uppercase tracking-wider text-slate-500">
-              Certified Margin of Victory
+        {/* The Margin Meter — One Crisp Architectural Strip */}
+        <div className="border-b border-[#E7E1D5] py-6">
+          <div className="grid gap-6 sm:grid-cols-3 sm:items-end">
+            <div>
+              <div className="font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#6B655B]">
+                {office.marginVotes !== null ? "Last Winning Margin" : "Local Canvass Margin"}
+              </div>
+              <div className="mt-1 font-editorial text-[34px] font-medium leading-none text-[#B42318]">
+                {office.marginVotes !== null ? (
+                  <>
+                    {formatNum(office.marginVotes)}{" "}
+                    <span className="text-[16px] font-normal text-[#57534A]">
+                      {office.marginVotes === 1 ? "vote" : "votes"}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-[22px] text-[#57534A]">Canvass pending</span>
+                )}
+              </div>
             </div>
-            <div className="mt-1 font-mono-num text-2xl font-bold text-amber-300">
-              {office.marginVotes !== null ? formatNum(office.marginVotes) : "Pending"}
-            </div>
-            <div className="mt-1 text-[11px] text-slate-400">
-              {office.winnerName && office.runnerUpName ? (
-                <>
-                  {office.winnerName} ({formatNum(office.winnerVotes)}) vs. {office.runnerUpName} (
-                  {formatNum(office.runnerUpVotes)})
-                </>
-              ) : office.marginVotes !== null ? (
-                `${office.electionYear} certified margin (${office.marginPct ?? "—"}%)`
-              ) : (
-                "Official local precinct canvass not yet indexed"
-              )}
-            </div>
-          </div>
 
-          <div className="rounded-lg border border-slate-800 bg-[#080B10] p-3.5">
-            <div className="font-mono-num text-[10px] uppercase tracking-wider text-slate-500">
-              Verified Constituent Bloc
-            </div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="font-mono-num text-2xl font-bold text-emerald-400">
+            <div>
+              <div className="font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#6B655B]">
+                Verified Neighbors Pledged
+              </div>
+              <div className="mt-1 font-editorial text-[34px] font-medium leading-none text-[#14532D]">
                 {formatNum(office.verifiedBlocCount)}
-              </span>
-              {office.thresholdPct !== null && (
-                <span className="font-mono-num text-xs text-slate-400">
-                  ({office.thresholdPct}% of margin)
-                </span>
-              )}
+                {office.marginVotes !== null && (
+                  <span className="ml-2 font-mono-num text-[12px] font-normal text-[#6B655B]">
+                    ({office.thresholdPct ?? 0}%)
+                  </span>
+                )}
+              </div>
             </div>
-            <div className="mt-1 text-[11px] text-slate-400">
-              {remainingToMargin !== null
-                ? remainingToMargin === 0
-                  ? "100% margin reached — District Contract active!"
-                  : `${formatNum(remainingToMargin)} more verified constituents to match margin`
-                : "Every verified constituent pledge recorded live in D1"}
-            </div>
-          </div>
 
-          <div className="rounded-lg border border-slate-800 bg-[#080B10] p-3.5">
-            <div className="font-mono-num text-[10px] uppercase tracking-wider text-slate-500">
-              {office.schoolFinance ? "District Annual Budget (NCES)" : "Candidate Commitments"}
-            </div>
-            {office.schoolFinance ? (
-              <>
-                <div className="mt-1 font-mono-num text-2xl font-bold text-sky-300">
+            <div>
+              <div className="font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#6B655B]">
+                {office.schoolFinance?.totalRevenue
+                  ? `District Budget (FY${office.schoolFinance.financeYear || 2024})`
+                  : "Candidate Signatures"}
+              </div>
+              {office.schoolFinance?.totalRevenue ? (
+                <div className="mt-1 font-editorial text-[34px] font-medium leading-none text-[#171614]">
                   {formatUsdCompact(office.schoolFinance.totalRevenue)}
+                  <span className="block mt-1 font-mono-num text-[11px] font-normal text-[#6B655B]">
+                    {formatNum(office.schoolFinance.enrollment)} students · $
+                    {formatNum(office.schoolFinance.perPupilSpending)}/pupil
+                  </span>
                 </div>
-                <div className="mt-1 text-[11px] text-slate-400">
-                  {formatNum(office.schoolFinance.enrollment)} students · $
-                  {formatNum(office.schoolFinance.perPupilSpending)}/pupil (FY
-                  {office.schoolFinance.financeYear || 2024})
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="mt-1 font-mono-num text-2xl font-bold text-sky-300">
+              ) : (
+                <div className="mt-1 font-editorial text-[34px] font-medium leading-none text-[#171614]">
                   {formatNum(office.candidateCommitmentCount)}
+                  <span className="ml-2 font-mono-num text-[12px] font-normal text-[#6B655B]">
+                    signed
+                  </span>
                 </div>
-                <div className="mt-1 text-[11px] text-slate-400">
-                  {office.candidateCommitmentCount > 0
-                    ? "Publicly committed with 90-day action plan"
-                    : "No candidate has signed this contract yet"}
-                </div>
-              </>
-            )}
+              )}
+            </div>
           </div>
-        </div>
 
-        {/* Full-Width Live Leverage Threshold Bar */}
-        <div className="mt-4">
-          <div className="flex items-center justify-between font-mono-num text-[11px] text-slate-400">
-            <span>0%</span>
-            <span className="text-amber-300/90">85% TIPPING POINT</span>
-            <span className="text-emerald-400">100% CONTRACT TRIGGER</span>
-          </div>
-          <div className="relative mt-1 h-2.5 w-full overflow-hidden rounded-full bg-slate-900 border border-slate-800">
-            <div
-              className={`h-full rounded-full transition-all duration-500 ${
-                office.status === "contract_locked"
-                  ? "bg-emerald-400"
-                  : office.status === "tipping_point"
-                    ? "bg-amber-400"
-                    : "bg-emerald-500"
-              }`}
-              style={{ width: `${pctBar}%` }}
-            />
-            <div
-              className="absolute top-0 bottom-0 w-0.5 bg-amber-400/80"
-              style={{ left: "85%" }}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Workspace Navigation Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
-        <div className="flex flex-wrap gap-1.5">
-          {(
-            [
-              { id: "contract", label: "3-Bullet Contract", icon: ClipboardList, count: demands.length },
-              {
-                id: "candidates",
-                label: "Candidate Ledger",
-                icon: Scale,
-                count: detail?.candidates.length ?? 0,
-              },
-              {
-                id: "receipts",
-                label: "Receipts & Votes",
-                icon: Landmark,
-                count: (detail?.receipts.length ?? 0) + (detail?.congressVotes.length ?? 0),
-              },
-              {
-                id: "fog",
-                label: "Precinct Fog-of-War",
-                icon: MapIcon,
-                count: detail?.fogPoints.length ?? 0,
-              },
-            ] as const
-          ).map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition cursor-pointer ${
-                  tab === item.id
-                    ? "bg-slate-800 text-white border border-slate-700"
-                    : "text-slate-400 hover:bg-slate-900 hover:text-slate-200 border border-transparent"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5 text-emerald-400" />
-                <span>{item.label}</span>
-                <span className="rounded bg-slate-950 px-1.5 py-0.5 font-mono-num text-[10px] text-slate-400">
-                  {item.count}
+          <div className="mt-5">
+            <div className="relative h-[4px] w-full bg-[#E7E1D5]">
+              <div
+                className="h-full bg-[#14532D] transition-all duration-500"
+                style={{ width: `${pctBar}%` }}
+              />
+              {office.marginVotes !== null && (
+                <div
+                  title="85% Tipping Point"
+                  className="absolute -top-1 -bottom-1 w-[1.5px] bg-[#B42318]"
+                  style={{ left: "85%" }}
+                />
+              )}
+            </div>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#6B655B]">
+              <span>
+                {remaining !== null
+                  ? remaining === 0
+                    ? "100% margin reached — contract delivered to every candidate on the ballot."
+                    : `${formatNum(remaining)} more verified neighbors needed to match the last winning margin.`
+                  : "Verified neighbors on this street are recorded directly in the live public ledger."}
+              </span>
+              {office.marginVotes !== null && (
+                <span className="font-mono-num text-[10px] uppercase tracking-[0.12em] text-[#B42318]">
+                  85% tipping point
                 </span>
-              </button>
-            );
-          })}
+              )}
+            </div>
+          </div>
         </div>
 
-        {tab === "contract" && (
-          <button
-            type="button"
-            onClick={() => setShowPropose((s) => !s)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0E131B] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-300 cursor-pointer"
-          >
-            <FilePlus2 className="h-3.5 w-3.5" />
-            Propose Demand
-          </button>
+        {/* Jump Links for the Document Sections */}
+        <div className="flex flex-wrap gap-6 border-b border-[#E7E1D5] py-3 font-mono-num text-[11px] uppercase tracking-[0.12em] text-[#6B655B]">
+          <a href="#articles" className="text-[#171614] hover:underline">
+            I. The 3 Articles ({demands.length})
+          </a>
+          <a href="#candidates" className="hover:text-[#171614] hover:underline">
+            II. Candidates ({detail?.candidates.length ?? 0})
+          </a>
+          <a href="#record" className="hover:text-[#171614] hover:underline">
+            III. Public Record ({(detail?.receipts.length ?? 0) + (detail?.congressVotes.length ?? 0)})
+          </a>
+          <a href="#neighborhood" className="hover:text-[#171614] hover:underline">
+            IV. Neighborhood Map ({detail?.fogPoints.length ?? 0})
+          </a>
+        </div>
+
+        {loading && (
+          <div className="flex items-center justify-center gap-2 py-16 text-[14px] text-[#6B655B]">
+            <Loader2 className="h-4 w-4 animate-spin text-[#171614]" />
+            Loading contract sheet…
+          </div>
         )}
-      </div>
 
-      {loading && (
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-800 bg-[#0E131B] py-16 text-sm text-slate-400">
-          <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
-          Loading verified District Contract data...
-        </div>
-      )}
+        {/* CHAPTER I: THE 3-ARTICLE CONTRACT */}
+        {!loading && (
+          <section id="articles" className="pt-8">
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
+              <div>
+                <h2 className="font-editorial text-[24px] font-medium text-[#171614]">
+                  I. The Three-Article Contract
+                </h2>
+                <p className="mt-1 text-[14px] text-[#57534A]">
+                  To keep this serious, you read a 60-second brief (facts, strongest objection, and
+                  legal jurisdiction) before pledging your vote to any article.
+                </p>
+              </div>
+            </div>
 
-      {/* TAB 1: THE 3-BULLET CONTRACT */}
-      {!loading && tab === "contract" && (
-        <div className="space-y-3">
-          {showPropose && (
-            <form
-              onSubmit={handleProposalSubmit}
-              className="rounded-xl border border-emerald-500/40 bg-[#0E151E] p-5 space-y-3"
-            >
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="font-display text-sm font-bold text-white">
-                    Draft a Measurable District Contract Demand
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    No slogans. Every proposed demand must include a verifiable deliverable, metric,
-                    and honest Steelman Tradeoff.
-                  </p>
-                </div>
+            <div className="mt-6 divide-y divide-[#DCD5C7] border-t border-[#171614]">
+              {demands.map((demand, idx) => {
+                const roman = ROMAN[idx] || String(idx + 1);
+                return (
+                  <div key={demand.id} className="py-6">
+                    <div className="grid gap-5 sm:grid-cols-12 sm:items-start">
+                      <div className="sm:col-span-8">
+                        <div className="flex flex-wrap items-center gap-2.5 font-mono-num text-[10px] uppercase tracking-[0.14em]">
+                          <span className="font-semibold text-[#171614]">
+                            {idx < 3 ? `Article ${roman}` : `Proposed Article ${roman}`}
+                          </span>
+                          {demand.isCustom && (
+                            <span className="text-[#92400E]">· Neighbor Drafted</span>
+                          )}
+                          {demand.clearedBySession && (
+                            <span className="inline-flex items-center gap-1 text-[#14532D] font-semibold">
+                              · <Check className="h-3 w-3" /> Brief Cleared
+                            </span>
+                          )}
+                        </div>
+
+                        <h3 className="mt-1.5 font-editorial text-[21px] font-medium leading-snug text-[#171614]">
+                          {demand.title}
+                        </h3>
+
+                        <p className="mt-2 text-[14px] leading-[1.65] text-[#444038]">
+                          {demand.deliverable}
+                        </p>
+
+                        <p className="mt-2.5 text-[12px] leading-relaxed text-[#6B655B]">
+                          <strong className="font-medium text-[#171614]">How it is audited:</strong>{" "}
+                          {demand.metricTarget}
+                        </p>
+                      </div>
+
+                      <div className="sm:col-span-4 sm:text-right flex flex-col sm:items-end justify-between gap-3">
+                        <div>
+                          <div className="font-mono-num text-[24px] font-medium leading-none text-[#171614]">
+                            {formatNum(demand.pledgeCount)}
+                          </div>
+                          <div className="mt-1 font-mono-num text-[10px] uppercase tracking-[0.12em] text-[#6B655B]">
+                            verified pledges
+                          </div>
+                        </div>
+
+                        {demand.clearedBySession ? (
+                          <div className="flex flex-col sm:items-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onOpenVerify(demand)}
+                              className="inline-flex items-center justify-center gap-1.5 bg-[#14532D] px-4 py-2.5 text-[13px] font-medium text-[#FDFCF9] transition hover:bg-[#0F3F22] cursor-pointer"
+                            >
+                              Pledge My Vote (+1)
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenBrief(demand)}
+                              className="text-[12px] text-[#6B655B] underline decoration-[#C7BEB0] underline-offset-4 hover:text-[#171614] cursor-pointer"
+                            >
+                              Re-read brief
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onOpenBrief(demand)}
+                            className="inline-flex items-center justify-center gap-1.5 border border-[#171614] bg-[#FDFCF9] px-4 py-2.5 text-[13px] font-medium text-[#171614] transition hover:bg-[#171614] hover:text-[#FDFCF9] cursor-pointer"
+                          >
+                            Read 60-Second Brief
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Quiet Propose Demand Drawer */}
+            <div className="mt-2 border-t border-[#E7E1D5] pt-4">
+              {!showPropose ? (
                 <button
                   type="button"
-                  onClick={() => setShowPropose(false)}
-                  className="text-slate-500 hover:text-slate-300 cursor-pointer"
+                  onClick={() => setShowPropose(true)}
+                  className="text-[13px] text-[#57534A] underline decoration-[#C7BEB0] underline-offset-4 hover:text-[#171614] cursor-pointer"
                 >
-                  <X className="h-4 w-4" />
+                  + Propose a different concrete demand for this office
                 </button>
-              </div>
-
-              {!clearedAny && (
-                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-                  Education Gate: Clear at least one 60-Second Tradeoff Brief below before submitting
-                  a custom demand to this district.
-                </div>
-              )}
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <input
-                  required
-                  value={propTitle}
-                  onChange={(e) => setPropTitle(e.target.value)}
-                  placeholder="Demand title (e.g., Publish quarterly utility outage CSV)"
-                  className="rounded-lg border border-slate-700 bg-[#080B10] px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-500"
-                />
-                <input
-                  required
-                  value={propMetric}
-                  onChange={(e) => setPropMetric(e.target.value)}
-                  placeholder="Objective success metric & deadline (e.g., Live within 90 days)"
-                  className="rounded-lg border border-slate-700 bg-[#080B10] px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-500"
-                />
-              </div>
-              <textarea
-                required
-                rows={2}
-                value={propDeliverable}
-                onChange={(e) => setPropDeliverable(e.target.value)}
-                placeholder="Concrete legislative or executive action required..."
-                className="w-full rounded-lg border border-slate-700 bg-[#080B10] px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-500"
-              />
-              <textarea
-                required
-                rows={2}
-                value={propTradeoff}
-                onChange={(e) => setPropTradeoff(e.target.value)}
-                placeholder="Honest Steelman Tradeoff: What is the strongest argument against this, who pays, or what could break?"
-                className="w-full rounded-lg border border-slate-700 bg-[#080B10] px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-500"
-              />
-              <div className="grid gap-3 sm:grid-cols-2">
-                <input
-                  value={propBaseline}
-                  onChange={(e) => setPropBaseline(e.target.value)}
-                  placeholder="Baseline fact (optional)"
-                  className="rounded-lg border border-slate-700 bg-[#080B10] px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-500"
-                />
-                <input
-                  value={propSource}
-                  onChange={(e) => setPropSource(e.target.value)}
-                  placeholder="Primary public source citation (optional)"
-                  className="rounded-lg border border-slate-700 bg-[#080B10] px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-500"
-                />
-              </div>
-              <input
-                value={propGuardrail}
-                onChange={(e) => setPropGuardrail(e.target.value)}
-                placeholder="Built-in guardrail to mitigate the tradeoff (optional)"
-                className="w-full rounded-lg border border-slate-700 bg-[#080B10] px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-500"
-              />
-
-              {propError && (
-                <div className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
-                  {propError}
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowPropose(false)}
-                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 cursor-pointer"
+              ) : (
+                <form
+                  onSubmit={handleProposalSubmit}
+                  className="mt-2 border border-[#DCD5C7] bg-[#F5F2EB] p-5 space-y-3"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={propSubmitting || !clearedAny}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 cursor-pointer"
-                >
-                  {propSubmitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-                  Publish Demand to District
-                </button>
-              </div>
-            </form>
-          )}
-
-          <div className="rounded-lg border border-slate-800/80 bg-[#0B0F17] px-4 py-2.5 text-xs text-slate-400 flex flex-wrap items-center justify-between gap-2">
-            <span>
-              <strong className="text-slate-200">Education is the Unlock Key:</strong> Clear a
-              demand&apos;s 60-Second Tradeoff Brief (Baseline + Steelman + Jurisdiction Check) before
-              adding your verified vote to the District Contract.
-            </span>
-            <span className="font-mono-num text-[11px] text-emerald-300">
-              TOP 3 BY VERIFIED BLOC LOCK INTO CONTRACT
-            </span>
-          </div>
-
-          {demands.map((demand, idx) => {
-            const isTop3 = idx < 3;
-            return (
-              <article
-                key={demand.id}
-                className={`rounded-xl border p-5 transition ${
-                  demand.clearedBySession
-                    ? "border-emerald-500/40 bg-[#0E161E]"
-                    : "border-slate-800 bg-[#0E131B]"
-                }`}
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1 max-w-2xl">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`rounded px-2 py-0.5 font-mono-num text-[10px] font-bold uppercase tracking-wider ${
-                          isTop3
-                            ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
-                            : "bg-slate-800 text-slate-400 border border-slate-700"
-                        }`}
-                      >
-                        {isTop3 ? `CONTRACT BULLET #${idx + 1}` : `CHALLENGER PROPOSAL #${idx + 1}`}
-                      </span>
-                      {demand.isCustom && (
-                        <span className="rounded border border-purple-500/30 bg-purple-500/10 px-2 py-0.5 font-mono-num text-[10px] text-purple-300">
-                          CONSTITUENT DRAFTED
-                        </span>
-                      )}
-                      {demand.clearedBySession ? (
-                        <span className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono-num text-[10px] font-semibold text-emerald-300">
-                          <CheckCircle2 className="h-3 w-3" />
-                          PROOF OF UNDERSTANDING CLEARED
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono-num text-[10px] text-slate-400">
-                          <Lock className="h-3 w-3" />
-                          60-SEC BRIEF REQUIRED
-                        </span>
-                      )}
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h4 className="font-editorial text-[18px] font-medium text-[#171614]">
+                        Draft a new contract article
+                      </h4>
+                      <p className="text-[12px] text-[#57534A]">
+                        Must state a measurable deliverable, audit standard, and honest objection.
+                      </p>
                     </div>
-
-                    <h3 className="font-display text-lg font-bold text-white leading-snug pt-1">
-                      {demand.title}
-                    </h3>
-                    <p className="text-sm text-slate-300 leading-relaxed">{demand.deliverable}</p>
-                  </div>
-
-                  <div className="shrink-0 text-right">
-                    <div className="font-mono-num text-[10px] uppercase tracking-wider text-slate-500">
-                      Verified Pledges
-                    </div>
-                    <div className="font-mono-num text-2xl font-bold text-emerald-400">
-                      {formatNum(demand.pledgeCount)}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Deliverable KPI + Authority Metadata */}
-                <div className="mt-4 grid gap-2.5 sm:grid-cols-2 rounded-lg border border-slate-800/80 bg-[#080B10] p-3 text-xs">
-                  <div>
-                    <div className="font-mono-num text-[10px] uppercase tracking-wider text-slate-500">
-                      Auditable Success Metric
-                    </div>
-                    <p className="mt-0.5 text-slate-200">{demand.metricTarget}</p>
-                  </div>
-                  <div>
-                    <div className="font-mono-num text-[10px] uppercase tracking-wider text-slate-500">
-                      Legal Jurisdiction
-                    </div>
-                    <p className="mt-0.5 text-slate-300">{demand.statutoryAuthority}</p>
-                  </div>
-                </div>
-
-                {/* Action Footer */}
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => onOpenBrief(demand)}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-300 hover:text-sky-200 cursor-pointer"
-                  >
-                    <BookOpenCheck className="h-4 w-4" />
-                    {demand.clearedBySession
-                      ? "Review 60-Second Tradeoff Brief"
-                      : "Read 60-Second Tradeoff Brief (3 Cards)"}
-                  </button>
-
-                  {demand.clearedBySession ? (
                     <button
                       type="button"
-                      onClick={() => onOpenVerify(demand)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 font-display text-xs font-bold tracking-wide text-slate-950 transition hover:bg-emerald-400 cursor-pointer"
+                      onClick={() => setShowPropose(false)}
+                      className="text-[#6B655B] hover:text-[#171614] cursor-pointer"
                     >
-                      <ShieldCheck className="h-4 w-4" />
-                      Lock My Leverage (+1)
+                      <X className="h-4 w-4" />
                     </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => onOpenBrief(demand)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 font-display text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20 cursor-pointer"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Clear Brief to Unlock Leverage
-                    </button>
+                  </div>
+
+                  {!clearedAny && (
+                    <p className="border-l-2 border-[#B42318] pl-3 text-[12px] text-[#B42318]">
+                      Read and clear at least one 60-second brief above before drafting a new article.
+                    </p>
                   )}
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
 
-      {/* TAB 2: NO-FLUFF CANDIDATE LEDGER */}
-      {!loading && tab === "candidates" && (
-        <div className="space-y-4">
-          <div className="rounded-lg border border-slate-800 bg-[#0B0F17] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <p className="text-slate-300">
-              <strong className="text-white">Zero Partisan Grades:</strong> Every candidate running
-              for this seat faces a single binary standard —{" "}
-              <span className="text-emerald-400 font-semibold">Publicly Committed</span> (with a
-              verifiable 90-day action plan) or{" "}
-              <span className="text-slate-400 font-semibold">No Commitment</span>.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setCandDemandIds(top3Demands.map((d) => d.id));
-                setShowCandidateForm(true);
-              }}
-              className="rounded-lg bg-sky-500/15 border border-sky-500/40 px-3 py-1.5 font-mono-num text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25 cursor-pointer"
-            >
-              + File Public Candidate Commitment
-            </button>
-          </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <input
+                      required
+                      value={propTitle}
+                      onChange={(e) => setPropTitle(e.target.value)}
+                      placeholder="Short article title"
+                      className="border border-[#C7BEB0] bg-[#FDFCF9] px-3 py-2 text-[13px] text-[#171614] outline-none focus:border-[#171614]"
+                    />
+                    <input
+                      required
+                      value={propMetric}
+                      onChange={(e) => setPropMetric(e.target.value)}
+                      placeholder="Measurable deadline & proof (e.g., Live CSV in 90 days)"
+                      className="border border-[#C7BEB0] bg-[#FDFCF9] px-3 py-2 text-[13px] text-[#171614] outline-none focus:border-[#171614]"
+                    />
+                  </div>
+                  <textarea
+                    required
+                    rows={2}
+                    value={propDeliverable}
+                    onChange={(e) => setPropDeliverable(e.target.value)}
+                    placeholder="Exact legislative, budget, or executive action required..."
+                    className="w-full border border-[#C7BEB0] bg-[#FDFCF9] px-3 py-2 text-[13px] text-[#171614] outline-none focus:border-[#171614]"
+                  />
+                  <textarea
+                    required
+                    rows={2}
+                    value={propTradeoff}
+                    onChange={(e) => setPropTradeoff(e.target.value)}
+                    placeholder="Strongest honest objection (who bears the cost or what could break?)"
+                    className="w-full border border-[#C7BEB0] bg-[#FDFCF9] px-3 py-2 text-[13px] text-[#171614] outline-none focus:border-[#171614]"
+                  />
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <input
+                      value={propBaseline}
+                      onChange={(e) => setPropBaseline(e.target.value)}
+                      placeholder="Baseline fact (optional)"
+                      className="border border-[#C7BEB0] bg-[#FDFCF9] px-3 py-2 text-[13px] text-[#171614] outline-none focus:border-[#171614]"
+                    />
+                    <input
+                      value={propSource}
+                      onChange={(e) => setPropSource(e.target.value)}
+                      placeholder="Public record citation (optional)"
+                      className="border border-[#C7BEB0] bg-[#FDFCF9] px-3 py-2 text-[13px] text-[#171614] outline-none focus:border-[#171614]"
+                    />
+                  </div>
+                  <input
+                    value={propGuardrail}
+                    onChange={(e) => setPropGuardrail(e.target.value)}
+                    placeholder="Built-in safeguard to limit downside (optional)"
+                    className="w-full border border-[#C7BEB0] bg-[#FDFCF9] px-3 py-2 text-[13px] text-[#171614] outline-none focus:border-[#171614]"
+                  />
 
-          {detail && detail.candidates.length > 0 ? (
-            <div className="overflow-hidden rounded-xl border border-slate-800 bg-[#0E131B]">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                  {propError && <p className="text-[12px] text-[#B42318]">{propError}</p>}
+
+                  <div className="flex justify-end gap-3 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowPropose(false)}
+                      className="px-3 py-1.5 text-[12px] text-[#57534A] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={propSubmitting || !clearedAny}
+                      className="bg-[#171614] px-4 py-2 text-[12px] font-medium text-[#FDFCF9] disabled:opacity-40 cursor-pointer"
+                    >
+                      {propSubmitting ? "Publishing…" : "Publish Article"}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* CHAPTER II: CANDIDATE SIGNATURE LEDGER */}
+        {!loading && (
+          <section id="candidates" className="mt-12 border-t-2 border-[#171614] pt-8">
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
+              <div>
+                <h2 className="font-editorial text-[24px] font-medium text-[#171614]">
+                  II. Where the Candidates Stand
+                </h2>
+                <p className="mt-1 text-[14px] text-[#57534A]">
+                  No letter grades or partisan labels. Either a candidate has signed this contract
+                  with a 90-day plan, or they have not.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCandDemandIds(top3Demands.map((d) => d.id));
+                  setShowCandidateForm(true);
+                }}
+                className="text-[13px] font-medium text-[#171614] underline decoration-[#171614] underline-offset-4 hover:text-[#14532D] cursor-pointer"
+              >
+                Running for this seat? Sign publicly →
+              </button>
+            </div>
+
+            {detail && detail.candidates.length > 0 ? (
+              <div className="mt-5 overflow-x-auto border-y border-[#DCD5C7]">
+                <table className="w-full text-left text-[13px]">
                   <thead>
-                    <tr className="border-b border-slate-800 bg-[#080B10] font-mono-num text-[10px] uppercase tracking-wider text-slate-400">
-                      <th className="px-4 py-3">Candidate / Official</th>
-                      <th className="px-4 py-3">Role / Last Tally</th>
-                      <th className="px-4 py-3">Contract Status</th>
-                      <th className="px-4 py-3">90-Day Action Plan</th>
+                    <tr className="border-b border-[#DCD5C7] font-mono-num text-[10px] uppercase tracking-[0.12em] text-[#6B655B]">
+                      <th className="py-3 pr-4 font-normal">Candidate</th>
+                      <th className="py-3 px-4 font-normal">Standing</th>
+                      <th className="py-3 px-4 font-normal">Signature Status</th>
+                      <th className="py-3 pl-4 font-normal">90-Day Plan</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/80">
+                  <tbody className="divide-y divide-[#E7E1D5]">
                     {detail.candidates.map((cand) => (
-                      <tr key={cand.name} className="hover:bg-slate-900/40">
-                        <td className="px-4 py-3.5">
-                          <div className="font-display font-semibold text-white">{cand.name}</div>
-                          <div className="font-mono-num text-[11px] text-slate-400">
+                      <tr key={cand.name}>
+                        <td className="py-3.5 pr-4">
+                          <div className="font-medium text-[#171614]">{cand.name}</div>
+                          <div className="font-mono-num text-[11px] text-[#6B655B]">
                             {cand.party}
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 font-mono-num text-slate-300">
-                          <div className="capitalize">{cand.role.replace("_", " ")}</div>
+                        <td className="py-3.5 px-4 text-[#57534A] capitalize">
+                          <div>{cand.role.replace("_", " ")}</div>
                           {cand.lastVotes !== null && (
-                            <div className="text-[11px] text-slate-500">
+                            <div className="font-mono-num text-[11px] text-[#847E72]">
                               {formatNum(cand.lastVotes)} votes
                             </div>
                           )}
                         </td>
-                        <td className="px-4 py-3.5">
+                        <td className="py-3.5 px-4">
                           {cand.status === "publicly_committed" ? (
-                            <span className="inline-flex items-center gap-1.5 rounded border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 font-mono-num text-[11px] font-semibold text-emerald-300">
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              PUBLICLY COMMITTED ({cand.committedDemandIds.length}/3)
+                            <span className="font-mono-num text-[11px] font-semibold uppercase tracking-wider text-[#14532D]">
+                              ✓ Signed ({cand.committedDemandIds.length}/3)
                             </span>
                           ) : cand.status === "declined" ? (
-                            <span className="inline-flex items-center gap-1.5 rounded border border-red-500/40 bg-red-500/10 px-2.5 py-1 font-mono-num text-[11px] font-semibold text-red-300">
-                              <ShieldAlert className="h-3.5 w-3.5" />
-                              DECLINED CONTRACT
+                            <span className="font-mono-num text-[11px] font-semibold uppercase tracking-wider text-[#B42318]">
+                              Declined
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-2.5 py-1 font-mono-num text-[11px] text-slate-400">
-                              NO COMMITMENT YET
+                            <span className="font-mono-num text-[11px] uppercase tracking-wider text-[#847E72]">
+                              Has Not Signed
                             </span>
                           )}
                         </td>
-                        <td className="px-4 py-3.5 text-slate-300 max-w-xs">
+                        <td className="py-3.5 pl-4 text-[#57534A] max-w-xs">
                           {cand.actionPlanSummary ? (
-                            <div className="space-y-1">
-                              <p className="text-xs leading-relaxed text-slate-200">
+                            <div>
+                              <p className="text-[13px] text-[#171614] leading-snug">
                                 {cand.actionPlanSummary}
                               </p>
                               {cand.actionPlanUrl && (
@@ -766,16 +687,14 @@ export function ContractWorkspace({
                                   href={cand.actionPlanUrl}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="inline-flex items-center gap-1 font-mono-num text-[11px] text-emerald-300 hover:underline"
+                                  className="mt-1 inline-flex items-center gap-1 font-mono-num text-[11px] text-[#14532D] underline underline-offset-4"
                                 >
-                                  View Published Action Plan <ExternalLink className="h-3 w-3" />
+                                  Read published plan <ExternalLink className="h-3 w-3" />
                                 </a>
                               )}
                             </div>
                           ) : (
-                            <span className="text-slate-500">
-                              Awaiting public response once district bloc approaches threshold.
-                            </span>
+                            <span className="text-[12px] text-[#847E72]">Awaiting response</span>
                           )}
                         </td>
                       </tr>
@@ -783,34 +702,27 @@ export function ContractWorkspace({
                   </tbody>
                 </table>
               </div>
-            </div>
-          ) : (
-            <div className="rounded-xl border border-slate-800 bg-[#0E131B] p-8 text-center">
-              <p className="text-sm text-slate-300">
-                No filed candidates are indexed in the federal/state roster for this local seat yet.
+            ) : (
+              <p className="mt-5 border-y border-[#E7E1D5] py-6 text-[14px] text-[#57534A]">
+                No candidates from the federal/state filing database are indexed for this local seat
+                yet. Any candidate running for {office.officeLabel} can publish a public signature and
+                90-day plan above.
               </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Running for {office.officeLabel}? Any candidate can publish a verifiable commitment
-                to this District Contract immediately.
-              </p>
-            </div>
-          )}
-        </div>
-      )}
+            )}
+          </section>
+        )}
 
-      {/* TAB 3: 90-DAY ACCOUNTABILITY RECEIPTS & LIVE CONGRESS VOTES */}
-      {!loading && tab === "receipts" && (
-        <div className="space-y-4">
-          {/* Accountability Receipt Scoreboard */}
-          <div className="rounded-xl border border-slate-800 bg-[#0E131B] p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+        {/* CHAPTER III: PUBLIC RECORD & 90-DAY ACCOUNTABILITY RECEIPTS */}
+        {!loading && (
+          <section id="record" className="mt-12 border-t-2 border-[#171614] pt-8">
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
               <div>
-                <h3 className="font-display text-base font-bold text-white">
-                  90-Day Contract Accountability Receipts
-                </h3>
-                <p className="text-xs text-slate-400">
-                  Every post-election update requires a primary-source link (bill text, roll-call
-                  vote, or public CSV budget).
+                <h2 className="font-editorial text-[24px] font-medium text-[#171614]">
+                  III. Public Record &amp; 90-Day Receipts
+                </h2>
+                <p className="mt-1 text-[14px] text-[#57534A]">
+                  After election day, every promise is tracked solely with primary sources: bill
+                  numbers, official roll calls, or published budget files.
                 </p>
               </div>
               <button
@@ -820,23 +732,22 @@ export function ContractWorkspace({
                   setRecOfficial(office.incumbentName || "");
                   setShowReceiptForm((v) => !v);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#080B10] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500/50 cursor-pointer"
+                className="text-[13px] font-medium text-[#171614] underline decoration-[#171614] underline-offset-4 hover:text-[#14532D] cursor-pointer"
               >
-                <Plus className="h-3.5 w-3.5" />
-                Log Verified Receipt
+                + Log a verified receipt
               </button>
             </div>
 
             {showReceiptForm && (
               <form
                 onSubmit={handleReceiptSubmit}
-                className="mt-4 rounded-lg border border-slate-700 bg-[#080B10] p-4 space-y-3"
+                className="mt-5 border border-[#DCD5C7] bg-[#F5F2EB] p-5 space-y-3"
               >
                 <div className="grid gap-3 sm:grid-cols-3">
                   <select
                     value={recDemandId}
                     onChange={(e) => setRecDemandId(e.target.value)}
-                    className="rounded border border-slate-700 bg-[#0E131B] px-2.5 py-2 text-xs text-white"
+                    className="border border-[#C7BEB0] bg-[#FDFCF9] px-2.5 py-2 text-[12px] text-[#171614]"
                   >
                     {demands.map((d) => (
                       <option key={d.id} value={d.id}>
@@ -849,18 +760,18 @@ export function ContractWorkspace({
                     value={recOfficial}
                     onChange={(e) => setRecOfficial(e.target.value)}
                     placeholder="Official name"
-                    className="rounded border border-slate-700 bg-[#0E131B] px-2.5 py-2 text-xs text-white"
+                    className="border border-[#C7BEB0] bg-[#FDFCF9] px-2.5 py-2 text-[12px] text-[#171614]"
                   />
                   <select
                     value={recStatus}
                     onChange={(e) =>
                       setRecStatus(e.target.value as "in_progress" | "delivered" | "broken")
                     }
-                    className="rounded border border-slate-700 bg-[#0E131B] px-2.5 py-2 text-xs text-white"
+                    className="border border-[#C7BEB0] bg-[#FDFCF9] px-2.5 py-2 text-[12px] text-[#171614]"
                   >
-                    <option value="in_progress">IN PROGRESS</option>
-                    <option value="delivered">DELIVERED</option>
-                    <option value="broken">BROKEN</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="delivered">Delivered</option>
+                    <option value="broken">Broken</option>
                   </select>
                 </div>
                 <input
@@ -868,206 +779,196 @@ export function ContractWorkspace({
                   type="url"
                   value={recProofUrl}
                   onChange={(e) => setRecProofUrl(e.target.value)}
-                  placeholder="Primary-source proof URL (https://clerk.house.gov/... or official bill/budget CSV)"
-                  className="w-full rounded border border-slate-700 bg-[#0E131B] px-3 py-2 text-xs text-white"
+                  placeholder="Primary-source proof URL (https://clerk.house.gov/... or official bill/budget)"
+                  className="w-full border border-[#C7BEB0] bg-[#FDFCF9] px-3 py-2 text-[13px] text-[#171614]"
                 />
                 <textarea
                   required
                   rows={2}
                   value={recSummary}
                   onChange={(e) => setRecSummary(e.target.value)}
-                  placeholder="30-second factual summary of the verified action, bill vote, or missed milestone..."
-                  className="w-full rounded border border-slate-700 bg-[#0E131B] px-3 py-2 text-xs text-white"
+                  placeholder="Plain 2-sentence factual summary of what happened..."
+                  className="w-full border border-[#C7BEB0] bg-[#FDFCF9] px-3 py-2 text-[13px] text-[#171614]"
                 />
-                {recError && <p className="text-xs text-red-300">{recError}</p>}
-                <div className="flex justify-end gap-2">
+                {recError && <p className="text-[12px] text-[#B42318]">{recError}</p>}
+                <div className="flex justify-end gap-3">
                   <button
                     type="button"
                     onClick={() => setShowReceiptForm(false)}
-                    className="rounded border border-slate-700 px-3 py-1.5 text-xs text-slate-400 cursor-pointer"
+                    className="px-3 py-1.5 text-[12px] text-[#57534A] cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={recSubmitting}
-                    className="rounded bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                    className="bg-[#171614] px-4 py-2 text-[12px] font-medium text-[#FDFCF9] cursor-pointer"
                   >
-                    {recSubmitting ? "Saving..." : "Record Public Receipt"}
+                    {recSubmitting ? "Saving…" : "Record Receipt"}
                   </button>
                 </div>
               </form>
             )}
 
             {detail && detail.receipts.length > 0 ? (
-              <div className="mt-4 space-y-2.5">
+              <div className="mt-5 divide-y divide-[#E7E1D5] border-y border-[#DCD5C7]">
                 {detail.receipts.map((rec) => (
                   <div
                     key={rec.id}
-                    className="rounded-lg border border-slate-800 bg-[#080B10] p-4 flex flex-wrap items-start justify-between gap-3"
+                    className="py-4 flex flex-wrap items-start justify-between gap-4"
                   >
-                    <div className="space-y-1 max-w-2xl">
-                      <div className="flex flex-wrap items-center gap-2">
+                    <div className="max-w-xl">
+                      <div className="flex items-center gap-2.5 font-mono-num text-[11px] uppercase tracking-wider">
                         <span
-                          className={`rounded px-2 py-0.5 font-mono-num text-[10px] font-bold uppercase ${
+                          className={
                             rec.status === "delivered"
-                              ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                              ? "font-semibold text-[#14532D]"
                               : rec.status === "broken"
-                                ? "bg-red-500/15 text-red-300 border border-red-500/30"
-                                : "bg-amber-500/15 text-amber-300 border border-amber-500/30"
-                          }`}
+                                ? "font-semibold text-[#B42318]"
+                                : "font-semibold text-[#92400E]"
+                          }
                         >
                           {rec.status.replace("_", " ")}
                         </span>
-                        <span className="text-xs font-semibold text-white">{rec.officialName}</span>
-                        {rec.demandTitle && (
-                          <span className="text-xs text-slate-400">· {rec.demandTitle}</span>
-                        )}
+                        <span className="text-[#847E72]">·</span>
+                        <span className="text-[#171614]">{rec.officialName}</span>
                       </div>
-                      <p className="text-xs text-slate-300 leading-relaxed">{rec.summary}</p>
+                      <p className="mt-1 text-[14px] text-[#444038]">{rec.summary}</p>
                     </div>
                     <a
                       href={rec.proofUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded border border-slate-700 px-2.5 py-1 font-mono-num text-[11px] text-sky-300 hover:border-sky-500/50"
+                      className="inline-flex items-center gap-1 font-mono-num text-[11px] text-[#171614] underline decoration-[#C7BEB0] underline-offset-4 hover:decoration-[#171614]"
                     >
-                      Primary Source <ExternalLink className="h-3 w-3" />
+                      Primary source <ExternalLink className="h-3 w-3" />
                     </a>
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="mt-4 rounded-lg border border-dashed border-slate-800 bg-[#080B10] p-6 text-center text-xs text-slate-400">
-                <strong className="text-slate-200">0 accountability receipts recorded yet.</strong>{" "}
-                Once a candidate signs and takes office, every 90-day delivery audit with verifiable
-                bill/budget URLs appears here.
+              <p className="mt-5 border-y border-[#E7E1D5] py-5 text-[14px] text-[#6B655B]">
+                No post-election contract receipts recorded yet. Once an official signs and enters
+                office, every 90-day audit appears here.
+              </p>
+            )}
+
+            {/* Official 119th Congress Roll-Call Votes */}
+            {detail && detail.congressVotes.length > 0 && (
+              <div className="mt-7">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h3 className="font-editorial text-[19px] font-medium text-[#171614]">
+                    Recent 119th Congress Roll-Call Record
+                  </h3>
+                  {detail.congressVotes[0]?.memberName && (
+                    <span className="font-mono-num text-[11px] text-[#57534A]">
+                      Tracked member: {detail.congressVotes[0].memberName}
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-3 divide-y divide-[#E7E1D5] border-y border-[#DCD5C7]">
+                  {detail.congressVotes.map((v) => (
+                    <div
+                      key={v.voteId}
+                      className="flex flex-wrap items-center justify-between gap-3 py-3 text-[13px]"
+                    >
+                      <div className="min-w-0 max-w-xl">
+                        <div className="font-mono-num text-[11px] text-[#6B655B]">
+                          {v.voteDate}
+                          {v.billCode ? ` · ${v.billCode}` : ""} · {v.result} ({v.yeas}–{v.nays})
+                        </div>
+                        <div className="mt-0.5 text-[#171614] truncate">{v.title}</div>
+                      </div>
+                      <div className="flex items-center gap-4">
+                        {v.memberVote && (
+                          <span
+                            className={`font-mono-num text-[11px] font-semibold uppercase ${
+                              v.memberVote === "Y"
+                                ? "text-[#14532D]"
+                                : v.memberVote === "N"
+                                  ? "text-[#B42318]"
+                                  : "text-[#847E72]"
+                            }`}
+                          >
+                            {v.memberVote === "Y" ? "YEA" : v.memberVote === "N" ? "NAY" : v.memberVote}
+                          </span>
+                        )}
+                        {v.sourceUrl && (
+                          <a
+                            href={v.sourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 font-mono-num text-[11px] text-[#57534A] underline decoration-[#C7BEB0] underline-offset-4 hover:text-[#171614]"
+                          >
+                            Record <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
-          </div>
+          </section>
+        )}
 
-          {/* Real 119th Congress Roll-Call Votes (when U.S. House or Senate) */}
-          {detail && detail.congressVotes.length > 0 && (
-            <div className="rounded-xl border border-slate-800 bg-[#0E131B] p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="font-display text-base font-bold text-white">
-                    Live 119th Congress Official Floor Votes
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    Verified primary-source roll calls from Clerk.House.gov / Senate.gov (through
-                    Dec 2026).
-                  </p>
-                </div>
-                {detail.congressVotes[0]?.memberName && (
-                  <span className="rounded border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 font-mono-num text-[11px] text-sky-200">
-                    Tracking: {detail.congressVotes[0].memberName}
-                  </span>
-                )}
-              </div>
-
-              <div className="mt-4 divide-y divide-slate-800/80 rounded-lg border border-slate-800 bg-[#080B10]">
-                {detail.congressVotes.map((v) => (
-                  <div
-                    key={v.voteId}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
-                  >
-                    <div className="min-w-0 max-w-xl">
-                      <div className="flex items-center gap-2 font-mono-num text-[11px]">
-                        <span className="text-slate-400">{v.voteDate}</span>
-                        {v.billCode && <span className="text-amber-300">{v.billCode}</span>}
-                        <span className="text-slate-500">
-                          {v.result} ({v.yeas}–{v.nays})
-                        </span>
-                      </div>
-                      <div className="mt-0.5 text-slate-200 truncate">{v.title}</div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      {v.memberVote && (
-                        <span
-                          className={`rounded px-2 py-0.5 font-mono-num text-[11px] font-bold ${
-                            v.memberVote === "Y"
-                              ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                              : v.memberVote === "N"
-                                ? "bg-red-500/15 text-red-300 border border-red-500/30"
-                                : "bg-slate-800 text-slate-400"
-                          }`}
-                        >
-                          VOTE: {v.memberVote === "Y" ? "YEA" : v.memberVote === "N" ? "NAY" : v.memberVote}
-                        </span>
-                      )}
-                      {v.sourceUrl && (
-                        <a
-                          href={v.sourceUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 font-mono-num text-[11px] text-sky-300 hover:underline"
-                        >
-                          Roll Call <ExternalLink className="h-3 w-3" />
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 4: PRECINCT FOG-OF-WAR MAP */}
-      {!loading && tab === "fog" && (
-        <PrecinctFogMap
-          location={location}
-          office={office}
-          officePoints={detail?.fogPoints ?? []}
-          statePoints={stateFogPoints}
-          onLockFirst={() => {
-            const target = demands.find((d) => d.clearedBySession) || demands[0];
-            if (!target) return;
-            if (target.clearedBySession) onOpenVerify(target);
-            else onOpenBrief(target);
-          }}
-        />
-      )}
+        {/* CHAPTER IV: YOUR NEIGHBORHOOD ON THE MAP */}
+        {!loading && (
+          <section id="neighborhood" className="mt-12 border-t-2 border-[#171614] pt-8">
+            <PrecinctFogMap
+              location={location}
+              office={office}
+              officePoints={detail?.fogPoints ?? []}
+              statePoints={stateFogPoints}
+              onLockFirst={() => {
+                const target = demands.find((d) => d.clearedBySession) || demands[0];
+                if (!target) return;
+                if (target.clearedBySession) onOpenVerify(target);
+                else onOpenBrief(target);
+              }}
+            />
+          </section>
+        )}
+      </article>
 
       {/* Candidate Public Sign-On Modal */}
       {showCandidateForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-xl border border-slate-700 bg-[#0E131B] p-6 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#171614]/65 p-4 backdrop-blur-[2px]">
+          <div className="double-rule-sheet w-full max-w-lg border border-[#171614] bg-[#FDFCF9] p-6 sm:p-7 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="font-mono-num text-[10px] font-semibold uppercase tracking-widest text-sky-400">
-                  PUBLIC CANDIDATE LEDGER
+                <div className="font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#6B655B]">
+                  Public Candidate Ledger
                 </div>
-                <h3 className="mt-1 font-display text-lg font-bold text-white">
-                  Sign the District Contract
+                <h3 className="mt-1 font-editorial text-[24px] font-medium text-[#171614]">
+                  Sign the Public Contract
                 </h3>
-                <p className="mt-0.5 text-xs text-slate-400">{office.officeLabel}</p>
+                <p className="mt-0.5 text-[13px] text-[#57534A]">{office.officeLabel}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowCandidateForm(false)}
-                className="text-slate-400 hover:text-white cursor-pointer"
+                className="text-[#6B655B] hover:text-[#171614] cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <form onSubmit={handleCandidateCommit} className="mt-4 space-y-3">
+            <form onSubmit={handleCandidateCommit} className="mt-5 space-y-3.5">
               <div className="grid gap-3 sm:grid-cols-2">
                 <input
                   required
                   value={candName}
                   onChange={(e) => setCandName(e.target.value)}
                   placeholder="Candidate full name"
-                  className="rounded-lg border border-slate-700 bg-[#080B10] px-3 py-2 text-xs text-white"
+                  className="border border-[#C7BEB0] bg-[#FDFCF9] px-3 py-2 text-[13px] text-[#171614] outline-none focus:border-[#171614]"
                 />
                 <input
                   value={candParty}
                   onChange={(e) => setCandParty(e.target.value)}
                   placeholder="Party / Affiliation"
-                  className="rounded-lg border border-slate-700 bg-[#080B10] px-3 py-2 text-xs text-white"
+                  className="border border-[#C7BEB0] bg-[#FDFCF9] px-3 py-2 text-[13px] text-[#171614] outline-none focus:border-[#171614]"
                 />
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -1077,27 +978,27 @@ export function ContractWorkspace({
                   value={candEmail}
                   onChange={(e) => setCandEmail(e.target.value)}
                   placeholder="Official campaign email"
-                  className="rounded-lg border border-slate-700 bg-[#080B10] px-3 py-2 text-xs text-white"
+                  className="border border-[#C7BEB0] bg-[#FDFCF9] px-3 py-2 text-[13px] text-[#171614] outline-none focus:border-[#171614]"
                 />
                 <input
                   type="url"
                   value={candUrl}
                   onChange={(e) => setCandUrl(e.target.value)}
-                  placeholder="Campaign site URL (optional)"
-                  className="rounded-lg border border-slate-700 bg-[#080B10] px-3 py-2 text-xs text-white"
+                  placeholder="Campaign website (optional)"
+                  className="border border-[#C7BEB0] bg-[#FDFCF9] px-3 py-2 text-[13px] text-[#171614] outline-none focus:border-[#171614]"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <div className="font-mono-num text-[10px] uppercase tracking-wider text-slate-400">
-                  Select Contract Demands You Commit To Deliver:
+                <div className="font-mono-num text-[10px] uppercase tracking-[0.12em] text-[#6B655B]">
+                  Articles You Publicly Commit To Deliver
                 </div>
                 {top3Demands.map((d) => {
                   const checked = candDemandIds.includes(d.id);
                   return (
                     <label
                       key={d.id}
-                      className="flex items-start gap-2 rounded-lg border border-slate-800 bg-[#080B10] p-2.5 text-xs text-slate-200 cursor-pointer"
+                      className="flex items-start gap-2.5 border border-[#E7E1D5] bg-[#F5F2EB] p-2.5 text-[13px] text-[#171614] cursor-pointer"
                     >
                       <input
                         type="checkbox"
@@ -1107,7 +1008,7 @@ export function ContractWorkspace({
                             checked ? prev.filter((x) => x !== d.id) : [...prev, d.id]
                           )
                         }
-                        className="mt-0.5 accent-emerald-500"
+                        className="mt-0.5 accent-[#14532D]"
                       />
                       <span>{d.title}</span>
                     </label>
@@ -1120,37 +1021,33 @@ export function ContractWorkspace({
                 rows={3}
                 value={candPlan}
                 onChange={(e) => setCandPlan(e.target.value)}
-                placeholder="90-Day Action Plan: Specify exact bill/ordinance introduction dates, budget steps, or executive orders..."
-                className="w-full rounded-lg border border-slate-700 bg-[#080B10] px-3 py-2 text-xs text-white"
+                placeholder="90-Day Action Plan: Specify exact bill introduction, budget steps, or executive actions..."
+                className="w-full border border-[#C7BEB0] bg-[#FDFCF9] px-3 py-2 text-[13px] text-[#171614] outline-none focus:border-[#171614]"
               />
               <input
                 type="url"
                 value={candPlanUrl}
                 onChange={(e) => setCandPlanUrl(e.target.value)}
                 placeholder="Public link to full action plan (optional)"
-                className="w-full rounded-lg border border-slate-700 bg-[#080B10] px-3 py-2 text-xs text-white"
+                className="w-full border border-[#C7BEB0] bg-[#FDFCF9] px-3 py-2 text-[13px] text-[#171614] outline-none focus:border-[#171614]"
               />
 
-              {candError && (
-                <div className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
-                  {candError}
-                </div>
-              )}
+              {candError && <p className="text-[12px] text-[#B42318]">{candError}</p>}
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex justify-end gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowCandidateForm(false)}
-                  className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 cursor-pointer"
+                  className="px-3.5 py-2 text-[13px] text-[#57534A] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={candSubmitting}
-                  className="rounded-lg bg-emerald-500 px-4 py-2 font-display text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                  className="bg-[#14532D] px-5 py-2 text-[13px] font-medium text-[#FDFCF9] hover:bg-[#0F3F22] cursor-pointer"
                 >
-                  {candSubmitting ? "Publishing..." : "Publish Public Commitment"}
+                  {candSubmitting ? "Recording…" : "Publish Public Signature"}
                 </button>
               </div>
             </form>

@@ -1,13 +1,5 @@
 import { useState } from "react";
-import {
-  AlertTriangle,
-  ArrowUpRight,
-  CheckCircle2,
-  ChevronRight,
-  ExternalLink,
-  MapPin,
-  RefreshCw,
-} from "lucide-react";
+import { ArrowRight, ExternalLink } from "lucide-react";
 import type {
   GeocodedLocation,
   PowerStackOffice,
@@ -19,7 +11,6 @@ import { formatNum, formatUsdCompact, OFFICE_TYPE_LABEL, TIER_META } from "../li
 interface PowerStackPanelProps {
   location: GeocodedLocation;
   offices: PowerStackOffice[];
-  selectedOfficeKey: string;
   onSelectOffice: (office: PowerStackOffice) => void;
   voterLinks: VoterLinks | null;
   onChangeAddress: () => void;
@@ -30,7 +21,6 @@ const TIER_ORDER: Tier[] = ["local", "state", "national"];
 export function PowerStackPanel({
   location,
   offices,
-  selectedOfficeKey,
   onSelectOffice,
   voterLinks,
   onChangeAddress,
@@ -39,121 +29,131 @@ export function PowerStackPanel({
 
   const visibleTiers = tierFilter === "all" ? TIER_ORDER : [tierFilter];
 
-  return (
-    <div className="space-y-4">
-      {/* Geocoded Street Banner */}
-      <div className="rounded-xl border border-slate-800 bg-[#0E131B] p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="inline-flex items-center gap-1.5 font-mono-num text-[10px] font-semibold uppercase tracking-widest text-emerald-400">
-              <MapPin className="h-3 w-3" />
-              CENSUS-GEOCODED POWER STACK
-            </div>
-            <h1 className="mt-1 font-display text-lg font-bold text-white leading-snug">
-              {location.matchedAddress}
-            </h1>
-            <div className="mt-2 flex flex-wrap gap-1.5 font-mono-num text-[10px] text-slate-300">
-              {location.tractName && (
-                <span className="rounded border border-slate-700/80 bg-[#080B10] px-2 py-0.5">
-                  {location.tractName}
-                </span>
-              )}
-              {location.congressionalDistrict && (
-                <span className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-amber-200">
-                  {location.state}-
-                  {location.congressionalDistrict === "00" ? "AL" : location.congressionalDistrict}
-                </span>
-              )}
-              {location.stateSenateDistrict && (
-                <span className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-sky-200">
-                  SD-{location.stateSenateDistrict}
-                </span>
-              )}
-              {location.stateHouseDistrict && (
-                <span className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-sky-200">
-                  HD-{location.stateHouseDistrict}
-                </span>
-              )}
-              {location.countyName && (
-                <span className="rounded border border-slate-700/80 bg-[#080B10] px-2 py-0.5">
-                  {location.countyName}
-                </span>
-              )}
-            </div>
-          </div>
+  // Synthesize one concrete, factual takeaway sentence from their real street data
+  const schoolOffice = offices.find((o) => o.schoolFinance?.totalRevenue);
+  const tightestOffice = offices
+    .filter((o) => o.marginVotes !== null && o.marginVotes > 0)
+    .sort((a, b) => (a.marginVotes ?? Infinity) - (b.marginVotes ?? Infinity))[0];
 
-          <button
-            type="button"
-            onClick={onChangeAddress}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#080B10] px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-500 hover:text-white cursor-pointer"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Change Street
-          </button>
+  return (
+    <div className="mx-auto max-w-4xl px-5 py-10 sm:px-8 sm:py-12">
+      {/* Top Street Dossier Header */}
+      <div className="double-rule-top pt-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-4">
+          <div className="font-mono-num text-[11px] uppercase tracking-[0.14em] text-[#6B655B]">
+            Your Street Ballot · {location.tractName || "Census Geocoded"}
+            {location.congressionalDistrict
+              ? ` · ${location.state}-${location.congressionalDistrict === "00" ? "AL" : location.congressionalDistrict}`
+              : ""}
+            {location.stateSenateDistrict ? ` · SD-${location.stateSenateDistrict}` : ""}
+            {location.stateHouseDistrict ? ` · HD-${location.stateHouseDistrict}` : ""}
+          </div>
+          <div className="flex items-center gap-5 text-[13px]">
+            {voterLinks?.checkRegistrationUrl && (
+              <a
+                href={voterLinks.checkRegistrationUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[#57534A] underline decoration-[#C7BEB0] underline-offset-4 hover:text-[#171614]"
+              >
+                Check {location.state} registration
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={onChangeAddress}
+              className="text-[#171614] underline decoration-[#171614] underline-offset-4 hover:text-[#14532D] cursor-pointer"
+            >
+              Change street
+            </button>
+          </div>
         </div>
 
-        {/* Official Voter Registration Link */}
-        {voterLinks?.checkRegistrationUrl && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-3 text-xs">
-            <span className="text-slate-400">
-              {offices.length} elected layers govern this exact street.
-            </span>
-            <a
-              href={voterLinks.checkRegistrationUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 font-mono-num text-[11px] text-sky-300 hover:text-sky-200"
-            >
-              Official {location.state} Voter Registration Check
-              <ExternalLink className="h-3 w-3" />
-            </a>
-          </div>
-        )}
+        <h1 className="mt-4 font-editorial text-[2.1rem] font-normal leading-[1.12] tracking-[-0.025em] text-[#171614] sm:text-[2.7rem]">
+          {location.matchedAddress}
+        </h1>
+
+        <p className="mt-3 max-w-2xl text-[15px] leading-[1.65] text-[#444038]">
+          <strong className="font-semibold text-[#171614]">{offices.length} elected offices</strong>{" "}
+          govern this address
+          {schoolOffice?.schoolFinance?.totalRevenue ? (
+            <>
+              : your local school board oversees{" "}
+              <strong className="font-semibold text-[#171614]">
+                {formatUsdCompact(schoolOffice.schoolFinance.totalRevenue)}
+              </strong>{" "}
+              a year
+              {tightestOffice ? (
+                <>
+                  , and your closest indexed margin is{" "}
+                  <strong className="font-semibold text-[#B42318]">
+                    {formatNum(tightestOffice.marginVotes)} votes
+                  </strong>{" "}
+                  ({OFFICE_TYPE_LABEL[tightestOffice.officeType]}).
+                </>
+              ) : (
+                "."
+              )}
+            </>
+          ) : tightestOffice ? (
+            <>
+              . Your closest indexed margin is{" "}
+              <strong className="font-semibold text-[#B42318]">
+                {formatNum(tightestOffice.marginVotes)} votes
+              </strong>{" "}
+              ({OFFICE_TYPE_LABEL[tightestOffice.officeType]}).
+            </>
+          ) : (
+            "."
+          )}{" "}
+          Choose any office below to inspect its 3-article public contract.
+        </p>
+
+        {/* Quiet Filter Bar */}
+        <div className="mt-7 flex flex-wrap items-center gap-6 border-y border-[#DCD5C7] py-3 text-[13px]">
+          {(["all", "local", "state", "national"] as const).map((t) => {
+            const count =
+              t === "all" ? offices.length : offices.filter((o) => o.tier === t).length;
+            const label =
+              t === "all" ? "All Offices" : TIER_META[t].label;
+            return (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTierFilter(t)}
+                className={`transition cursor-pointer ${
+                  tierFilter === t
+                    ? "font-semibold text-[#171614] underline decoration-[#171614] decoration-2 underline-offset-8"
+                    : "text-[#6B655B] hover:text-[#171614]"
+                }`}
+              >
+                {label}{" "}
+                <span className="font-mono-num text-[11px] text-[#847E72]">({count})</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Tier Filter Tabs */}
-      <div className="grid grid-cols-4 gap-1 rounded-lg border border-slate-800 bg-[#0E131B] p-1">
-        {(["all", "local", "state", "national"] as const).map((t) => {
-          const count =
-            t === "all" ? offices.length : offices.filter((o) => o.tier === t).length;
-          return (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setTierFilter(t)}
-              className={`rounded-md px-2 py-1.5 font-mono-num text-[11px] font-medium uppercase tracking-wider transition cursor-pointer ${
-                tierFilter === t
-                  ? "bg-slate-800 text-white"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              {t} ({count})
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Nested Leverage Stack */}
-      <div className="space-y-5">
+      {/* Editorial Layered Ledger */}
+      <div className="mt-10 space-y-12">
         {visibleTiers.map((tier) => {
           const group = offices.filter((o) => o.tier === tier);
           if (group.length === 0) return null;
           const meta = TIER_META[tier];
 
           return (
-            <section key={tier} className="space-y-2">
-              <div className="flex items-baseline justify-between px-1">
-                <span className="font-mono-num text-[11px] font-bold tracking-widest text-slate-300">
-                  {meta.label}
-                </span>
-                <span className="text-[11px] text-slate-500 hidden sm:inline">
-                  {meta.subtitle}
-                </span>
+            <section key={tier}>
+              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#171614] pb-2.5">
+                <h2 className="font-editorial text-[22px] font-medium text-[#171614]">
+                  {meta.heading}
+                </h2>
+                <span className="text-[12px] text-[#6B655B]">{meta.note}</span>
               </div>
 
-              <div className="space-y-2">
+              <div className="divide-y divide-[#DCD5C7]">
                 {group.map((office) => {
-                  const selected = office.officeKey === selectedOfficeKey;
                   const pctBar =
                     office.thresholdPct !== null
                       ? Math.min(Math.max(office.thresholdPct, 0), 100)
@@ -164,156 +164,96 @@ export function PowerStackPanel({
                       key={office.officeKey}
                       type="button"
                       onClick={() => onSelectOffice(office)}
-                      className={`w-full rounded-xl border border-l-2 p-4 text-left transition cursor-pointer ${
-                        meta.borderClass
-                      } ${
-                        selected
-                          ? "border-emerald-500/70 bg-[#131B27] shadow-lg shadow-emerald-950/30"
-                          : "border-slate-800/90 bg-[#0E131B] hover:border-slate-700 hover:bg-[#111824]"
-                      }`}
+                      className="group w-full py-5 text-left transition hover:bg-[#FDFCF9] px-3 -mx-3 cursor-pointer"
                     >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`inline-flex rounded border px-1.5 py-0.5 font-mono-num text-[10px] font-semibold uppercase ${meta.badgeClass}`}
-                            >
-                              {OFFICE_TYPE_LABEL[office.officeType]}
-                            </span>
+                      <div className="grid gap-4 sm:grid-cols-12 sm:items-center">
+                        {/* Left: Office & Incumbent */}
+                        <div className="sm:col-span-6">
+                          <div className="flex items-center gap-2 font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#6B655B]">
+                            <span>{OFFICE_TYPE_LABEL[office.officeType]}</span>
                             {office.electionYear && (
-                              <span className="font-mono-num text-[10px] text-slate-500">
-                                {office.electionYear} RESULT
-                              </span>
+                              <>
+                                <span>·</span>
+                                <span>{office.electionYear}</span>
+                              </>
                             )}
                           </div>
-                          <h3 className="mt-1.5 font-display text-sm font-semibold text-white truncate">
+                          <h3 className="mt-1 font-editorial text-[20px] font-medium leading-snug text-[#171614] group-hover:text-[#14532D] transition">
                             {office.jurisdictionName}
                           </h3>
-                          <p className="mt-0.5 text-xs text-slate-400 truncate">
+                          <p className="mt-0.5 text-[13px] text-[#57534A]">
                             {office.incumbentName ? (
                               <>
                                 {office.officeType === "president"
-                                  ? `${office.electionYear || 2024} State Winner: `
-                                  : "Current: "}
-                                <span className="text-slate-200">{office.incumbentName}</span>
+                                  ? `${office.electionYear || 2024} state winner: `
+                                  : ""}
+                                <span className="text-[#171614]">{office.incumbentName}</span>
                                 {office.incumbentParty ? ` (${office.incumbentParty})` : ""}
                               </>
                             ) : (
-                              "Open local roster — inspect contract & candidates"
+                              "Local board — open to inspect demands & candidates"
                             )}
                           </p>
                         </div>
 
-                        {/* Stark Margin of Victory Number */}
-                        <div className="shrink-0 text-right">
+                        {/* Middle: Stark Margin OR Real School Budget */}
+                        <div className="sm:col-span-4">
                           {office.marginVotes !== null ? (
-                            <>
-                              <div className="font-mono-num text-[10px] uppercase tracking-wider text-slate-500">
-                                Last Margin
+                            <div>
+                              <div className="font-mono-num text-[10px] uppercase tracking-[0.12em] text-[#6B655B]">
+                                Last Winning Margin
                               </div>
-                              <div className="font-mono-num text-lg font-bold text-amber-300 leading-tight">
+                              <div className="mt-0.5 font-mono-num text-[18px] font-semibold text-[#B42318]">
+                                {formatNum(office.marginVotes)}{" "}
+                                <span className="text-[12px] font-normal text-[#57534A]">
+                                  {office.marginVotes === 1 ? "vote" : "votes"}
+                                  {office.marginPct !== null ? ` (${office.marginPct}%)` : ""}
+                                </span>
+                              </div>
+                              <div className="mt-2 h-[3px] w-full bg-[#E5DFD2] relative">
+                                <div
+                                  className="h-full bg-[#14532D]"
+                                  style={{ width: `${pctBar}%` }}
+                                />
+                                <div
+                                  className="absolute top-0 bottom-0 w-px bg-[#B42318]/60"
+                                  style={{ left: "85%" }}
+                                />
+                              </div>
+                              <div className="mt-1 font-mono-num text-[11px] text-[#6B655B]">
+                                {formatNum(office.verifiedBlocCount)} pledged of{" "}
                                 {formatNum(office.marginVotes)}
                               </div>
-                              <div className="font-mono-num text-[10px] text-slate-400">
-                                {office.marginPct !== null
-                                  ? `${office.marginPct}% spread`
-                                  : "votes"}
-                              </div>
-                            </>
+                            </div>
                           ) : (
-                            <>
-                              <div className="font-mono-num text-[10px] uppercase tracking-wider text-slate-500">
-                                Swing Margin
+                            <div>
+                              <div className="font-mono-num text-[10px] uppercase tracking-[0.12em] text-[#6B655B]">
+                                {office.schoolFinance?.totalRevenue
+                                  ? "Annual District Budget"
+                                  : "Local Margin Record"}
                               </div>
-                              <div className="font-mono-num text-xs font-medium text-slate-400 mt-0.5">
-                                Canvass Pending
+                              <div className="mt-0.5 font-mono-num text-[18px] font-semibold text-[#171614]">
+                                {office.schoolFinance?.totalRevenue
+                                  ? formatUsdCompact(office.schoolFinance.totalRevenue)
+                                  : "Precinct canvass pending"}
                               </div>
-                              {office.schoolFinance?.totalRevenue && (
-                                <div className="font-mono-num text-[10px] text-emerald-300/90 mt-0.5">
-                                  Budget: {formatUsdCompact(office.schoolFinance.totalRevenue)}
-                                </div>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Bloomberg-style Live Threshold Bar */}
-                      <div className="mt-3 pt-2.5 border-t border-slate-800/80">
-                        <div className="flex items-center justify-between font-mono-num text-[11px]">
-                          <span className="text-slate-300">
-                            <strong className="text-emerald-300">
-                              {formatNum(office.verifiedBlocCount)}
-                            </strong>{" "}
-                            {office.marginVotes !== null
-                              ? `/ ${formatNum(office.marginVotes)} verified bloc`
-                              : "verified constituents pledged"}
-                          </span>
-                          <span className="inline-flex items-center gap-1">
-                            {office.status === "contract_locked" && (
-                              <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
-                                <CheckCircle2 className="h-3 w-3" />
-                                LOCKED 100%
-                              </span>
-                            )}
-                            {office.status === "tipping_point" && (
-                              <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
-                                <AlertTriangle className="h-3 w-3" />
-                                TIPPING POINT
-                              </span>
-                            )}
-                            {office.status === "building" && office.thresholdPct !== null && (
-                              <span className="text-slate-400">{office.thresholdPct}%</span>
-                            )}
-                            {office.status === "margin_pending" && (
-                              <span className="text-slate-500">BUILDING</span>
-                            )}
-                            <ChevronRight
-                              className={`h-3.5 w-3.5 transition ${
-                                selected ? "text-emerald-400 translate-x-0.5" : "text-slate-600"
-                              }`}
-                            />
-                          </span>
-                        </div>
-
-                        <div className="relative mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                          <div
-                            className={`h-full rounded-full transition-all duration-500 ${
-                              office.status === "contract_locked"
-                                ? "bg-emerald-400"
-                                : office.status === "tipping_point"
-                                  ? "bg-amber-400"
-                                  : "bg-emerald-500/80"
-                            }`}
-                            style={{ width: `${pctBar}%` }}
-                          />
-                          {/* 85% Tipping Point Marker */}
-                          {office.marginVotes !== null && (
-                            <div
-                              title="85% Tipping Point Threshold"
-                              className="absolute top-0 bottom-0 w-px bg-amber-400/70"
-                              style={{ left: "85%" }}
-                            />
+                              <div className="mt-1 font-mono-num text-[11px] text-[#6B655B]">
+                                {formatNum(office.verifiedBlocCount)} neighbor
+                                {office.verifiedBlocCount === 1 ? "" : "s"} pledged
+                                {office.schoolFinance?.enrollment
+                                  ? ` · ${formatNum(office.schoolFinance.enrollment)} students`
+                                  : ""}
+                              </div>
+                            </div>
                           )}
                         </div>
 
-                        <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
-                          <span>
-                            {office.candidateCommitmentCount > 0 ? (
-                              <span className="text-emerald-300 font-mono-num">
-                                {office.candidateCommitmentCount} candidate
-                                {office.candidateCommitmentCount === 1 ? "" : "s"} publicly
-                                committed
-                              </span>
-                            ) : (
-                              "0 candidates publicly committed yet"
-                            )}
+                        {/* Right: Single Clear Action */}
+                        <div className="sm:col-span-2 sm:text-right">
+                          <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#171614] group-hover:text-[#14532D]">
+                            Open contract
+                            <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
                           </span>
-                          {office.incumbentUrl && (
-                            <span className="inline-flex items-center gap-0.5 text-slate-400">
-                              Contract <ArrowUpRight className="h-3 w-3" />
-                            </span>
-                          )}
                         </div>
                       </div>
                     </button>

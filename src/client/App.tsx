@@ -29,11 +29,14 @@ export function App() {
   const [activeView, setActiveView] = useState<"power-map" | "radar" | "mechanism">("power-map");
   const [health, setHealth] = useState<HealthStats | null>(null);
 
-  // Power Map State
+  // Clean 3-Act Flow:
+  // Act I   -> !powerMap (Front Page + Address Lookup)
+  // Act II  -> powerMap && !selectedOfficeKey (Your Street Ballot Sheet)
+  // Act III -> powerMap && selectedOfficeKey (The Public Contract Charter)
   const [powerMap, setPowerMap] = useState<PowerMapResponse | null>(null);
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
-  const [selectedOfficeKey, setSelectedOfficeKey] = useState<string>("");
+  const [selectedOfficeKey, setSelectedOfficeKey] = useState<string | null>(null);
 
   // Selected Office Detail State
   const [officeDetail, setOfficeDetail] = useState<OfficeDetailResponse | null>(null);
@@ -62,12 +65,8 @@ export function App() {
   }, [loadHealth]);
 
   const selectedOffice: PowerStackOffice | null = useMemo(() => {
-    if (!powerMap) return null;
-    return (
-      powerMap.offices.find((o) => o.officeKey === selectedOfficeKey) ||
-      powerMap.offices[0] ||
-      null
-    );
+    if (!powerMap || !selectedOfficeKey) return null;
+    return powerMap.offices.find((o) => o.officeKey === selectedOfficeKey) || null;
   }, [powerMap, selectedOfficeKey]);
 
   const loadOfficeDetail = useCallback(
@@ -104,19 +103,21 @@ export function App() {
     try {
       const data = await lookupPowerMap(address);
       setPowerMap(data);
-      // Prefer first office with a certified margin, else first local office
-      const firstWithMargin =
-        data.offices.find((o) => o.tier === "local" && o.marginVotes !== null) ||
-        data.offices.find((o) => o.tier === "state" && o.marginVotes !== null) ||
-        data.offices.find((o) => o.marginVotes !== null) ||
-        data.offices[0];
-      setSelectedOfficeKey(firstWithMargin?.officeKey || "");
+      // Land on Act II (Your Clean Street Ballot Sheet) so the user calmly sees all 10 layers first!
+      setSelectedOfficeKey(null);
+      setOfficeDetail(null);
       setActiveView("power-map");
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
       setLookupError(err instanceof Error ? err.message : "Address lookup failed.");
     } finally {
       setLookupLoading(false);
     }
+  }
+
+  function handleSelectOffice(office: PowerStackOffice) {
+    setSelectedOfficeKey(office.officeKey);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   async function handleRefreshAfterMutation() {
@@ -128,8 +129,7 @@ export function App() {
     if (refreshedMap) {
       setPowerMap(refreshedMap);
       const nextOffice =
-        refreshedMap.offices.find((o) => o.officeKey === selectedOffice.officeKey) ||
-        refreshedMap.offices[0];
+        refreshedMap.offices.find((o) => o.officeKey === selectedOffice.officeKey) || null;
       if (nextOffice) {
         await loadOfficeDetail(nextOffice);
       }
@@ -139,74 +139,82 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#080B10] text-[#F4F6F9]">
+    <div className="min-h-screen bg-[#F5F2EB] text-[#171614] flex flex-col">
       <TopNav
         activeView={activeView}
-        onChangeView={setActiveView}
+        onChangeView={(v) => {
+          setActiveView(v);
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }}
         health={health}
         hasAddress={Boolean(powerMap)}
         onResetAddress={() => {
           setPowerMap(null);
           setOfficeDetail(null);
-          setSelectedOfficeKey("");
+          setSelectedOfficeKey(null);
           setLookupError(null);
         }}
       />
 
-      <main>
+      <main className="flex-1">
+        {/* ACT I: Front Page */}
         {activeView === "power-map" && !powerMap && (
           <AddressHero
             onLookup={handleLookup}
             loading={lookupLoading}
             error={lookupError}
             health={health}
-            onOpenRadar={() => setActiveView("radar")}
+            onOpenRadar={() => {
+              setActiveView("radar");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
           />
         )}
 
-        {activeView === "power-map" && powerMap && selectedOffice && (
-          <div className="mx-auto max-w-7xl px-4 py-6">
-            <div className="grid gap-6 lg:grid-cols-12 items-start">
-              {/* Left Column: Nested Personal Power Stack */}
-              <div className="lg:col-span-5">
-                <PowerStackPanel
-                  location={powerMap.location}
-                  offices={powerMap.offices}
-                  selectedOfficeKey={selectedOffice.officeKey}
-                  onSelectOffice={(off) => setSelectedOfficeKey(off.officeKey)}
-                  voterLinks={powerMap.voterLinks}
-                  onChangeAddress={() => {
-                    setPowerMap(null);
-                    setOfficeDetail(null);
-                    setSelectedOfficeKey("");
-                  }}
-                />
-              </div>
+        {/* ACT II: Your Street Ballot Sheet */}
+        {activeView === "power-map" && powerMap && !selectedOffice && (
+          <PowerStackPanel
+            location={powerMap.location}
+            offices={powerMap.offices}
+            onSelectOffice={handleSelectOffice}
+            voterLinks={powerMap.voterLinks}
+            onChangeAddress={() => {
+              setPowerMap(null);
+              setOfficeDetail(null);
+              setSelectedOfficeKey(null);
+            }}
+          />
+        )}
 
-              {/* Right Column: Selected District Contract Command Workspace */}
-              <div className="lg:col-span-7">
-                <ContractWorkspace
-                  office={selectedOffice}
-                  location={powerMap.location}
-                  detail={officeDetail}
-                  loading={detailLoading}
-                  sessionToken={sessionToken}
-                  stateFogPoints={powerMap.fogPoints}
-                  onOpenBrief={(demand) => setBriefDemand(demand)}
-                  onOpenVerify={(demand) => setVerifyDemand(demand)}
-                  onOpenShare={(topDemand) => setShareState({ topDemand })}
-                  onRefresh={handleRefreshAfterMutation}
-                />
-              </div>
-            </div>
-          </div>
+        {/* ACT III: Selected District Public Contract Charter */}
+        {activeView === "power-map" && powerMap && selectedOffice && (
+          <ContractWorkspace
+            office={selectedOffice}
+            allOffices={powerMap.offices}
+            location={powerMap.location}
+            detail={officeDetail}
+            loading={detailLoading}
+            sessionToken={sessionToken}
+            stateFogPoints={powerMap.fogPoints}
+            onBackToBallot={() => {
+              setSelectedOfficeKey(null);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            onSelectOffice={handleSelectOffice}
+            onOpenBrief={(demand) => setBriefDemand(demand)}
+            onOpenVerify={(demand) => setVerifyDemand(demand)}
+            onOpenShare={(topDemand) => setShareState({ topDemand })}
+            onRefresh={handleRefreshAfterMutation}
+          />
         )}
 
         {activeView === "radar" && (
           <LeverageRadar
             onLookupStateExample={() => {
               setPowerMap(null);
+              setSelectedOfficeKey(null);
               setActiveView("power-map");
+              window.scrollTo({ top: 0, behavior: "smooth" });
             }}
           />
         )}
@@ -214,12 +222,28 @@ export function App() {
         {activeView === "mechanism" && (
           <MechanismView
             health={health}
-            onStartPowerMap={() => setActiveView("power-map")}
+            onStartPowerMap={() => {
+              setActiveView("power-map");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
           />
         )}
       </main>
 
-      {/* Modals */}
+      {/* Quiet Editorial Footer */}
+      <footer className="mt-16 border-t border-[#DCD5C7] bg-[#F5F2EB]">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-6 text-[12px] text-[#7A7469] sm:px-8">
+          <div className="flex items-baseline gap-3">
+            <span className="font-editorial text-[16px] text-[#171614]">Senseocracy</span>
+            <span>Public election records · Census Geocoder · Zero synthetic data</span>
+          </div>
+          <div className="font-mono-num text-[11px]">
+            U.S. Local, State &amp; Federal Public Contracts
+          </div>
+        </div>
+      </footer>
+
+      {/* Reading Sheet & Pledge Modals */}
       {briefDemand && selectedOffice && (
         <TradeoffBriefModal
           office={selectedOffice}

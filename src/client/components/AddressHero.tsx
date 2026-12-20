@@ -1,16 +1,7 @@
-import { useState } from "react";
-import {
-  ArrowRight,
-  BookOpenCheck,
-  Crosshair,
-  FileCheck2,
-  Layers,
-  Loader2,
-  MapPin,
-  Scale,
-} from "lucide-react";
-import type { HealthStats } from "../../shared/types";
-import { formatNum } from "../lib/api";
+import { useEffect, useState } from "react";
+import { ArrowRight, Loader2 } from "lucide-react";
+import type { HealthStats, RadarRow } from "../../shared/types";
+import { fetchRadar, formatNum, OFFICE_TYPE_LABEL } from "../lib/api";
 
 interface AddressHeroProps {
   onLookup: (address: string) => Promise<void>;
@@ -20,13 +11,13 @@ interface AddressHeroProps {
   onOpenRadar: () => void;
 }
 
-const SAMPLE_ADDRESSES = [
-  { label: "Seattle, WA", address: "410 Terry Ave N, Seattle, WA 98109" },
-  { label: "Denver, CO", address: "1437 Bannock St, Denver, CO 80202" },
-  { label: "Arlington, VA", address: "2100 Clarendon Blvd, Arlington, VA 22201" },
-  { label: "Los Angeles, CA", address: "200 N Spring St, Los Angeles, CA 90012" },
-  { label: "Miami, FL", address: "3500 Pan American Dr, Miami, FL 33133" },
-  { label: "Raleigh, NC", address: "222 W Hargett St, Raleigh, NC 27601" },
+const SAMPLE_STREETS = [
+  { label: "Seattle", address: "410 Terry Ave N, Seattle, WA 98109" },
+  { label: "Denver", address: "1437 Bannock St, Denver, CO 80202" },
+  { label: "Arlington", address: "2100 Clarendon Blvd, Arlington, VA 22201" },
+  { label: "Los Angeles", address: "200 N Spring St, Los Angeles, CA 90012" },
+  { label: "Miami", address: "3500 Pan American Dr, Miami, FL 33133" },
+  { label: "Raleigh", address: "222 W Hargett St, Raleigh, NC 27601" },
 ];
 
 export function AddressHero({
@@ -37,6 +28,19 @@ export function AddressHero({
   onOpenRadar,
 }: AddressHeroProps) {
   const [input, setInput] = useState("");
+  const [tightRaces, setTightRaces] = useState<RadarRow[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetchRadar({ sort: "tightest", limit: 5 })
+      .then((res) => {
+        if (active) setTightRaces(res.rows);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -44,227 +48,283 @@ export function AddressHero({
     await onLookup(input.trim());
   }
 
+  const featured = tightRaces[0] ?? null;
+
   return (
-    <div className="tactical-grid min-h-[calc(100vh-92px)]">
-      {/* Main Hero */}
-      <section className="mx-auto max-w-5xl px-4 pt-14 pb-12 sm:pt-20 sm:pb-16">
-        <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-mono-num text-[11px] font-medium tracking-wider text-emerald-300">
-          <Crosshair className="h-3.5 w-3.5" />
-          3-SECOND POWER MAP · LOCAL, STATE &amp; NATIONAL
-        </div>
+    <div className="mx-auto max-w-6xl px-5 sm:px-8">
+      {/* ACT I: Front-Page Editorial Spread */}
+      <section className="grid gap-12 pt-12 pb-16 lg:grid-cols-12 lg:items-start lg:gap-14 lg:pt-16 lg:pb-20">
+        {/* Left Column: Plain Thesis + Single Action */}
+        <div className="lg:col-span-7">
+          <div className="font-mono-num text-[11px] uppercase tracking-[0.16em] text-[#6B655B]">
+            United States · Local, State &amp; Federal Ballots
+          </div>
 
-        <h1 className="mt-6 font-display text-4xl font-bold tracking-tight text-white sm:text-5xl lg:text-[3.4rem] lg:leading-[1.08]">
-          See who holds power over your street —{" "}
-          <span className="text-emerald-400">and how few votes it takes to replace them.</span>
-        </h1>
+          <h1 className="mt-5 font-editorial text-[2.65rem] font-normal leading-[1.06] tracking-[-0.03em] text-[#171614] sm:text-[3.5rem] lg:text-[4rem]">
+            Politicians ignore outrage.
+            <br />
+            They obey <em className="italic text-[#B42318]">the margin.</em>
+          </h1>
 
-        <p className="mt-5 max-w-3xl text-base leading-relaxed text-slate-300 sm:text-lg">
-          Politicians ignore tweets, petitions, and town halls because none of them threaten their
-          seat. They respond to one force: a{" "}
-          <strong className="font-semibold text-white">verified bloc of constituents larger than their last Margin of Victory</strong>{" "}
-          bound to a 3-bullet public contract.
-        </p>
+          <p className="mt-6 max-w-xl text-[16px] leading-[1.65] text-[#444038] sm:text-[17px]">
+            Every official governing your street kept their seat by a specific number of votes.
+            When that many informed neighbors pledge behind three concrete demands, every candidate
+            must sign in public — or lose your district.
+          </p>
 
-        {/* Zero-Friction Single Input */}
-        <form onSubmit={handleSubmit} className="mt-8">
-          <div className="rounded-xl border border-slate-700/80 bg-[#0E131B] p-2 shadow-2xl shadow-black/50 focus-within:border-emerald-500/70 transition">
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <div className="relative flex-1">
-                <MapPin className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  placeholder="Enter any U.S. street address (e.g., 410 Terry Ave N, Seattle, WA 98109)"
-                  aria-label="U.S. street address"
-                  autoComplete="street-address"
-                  className="w-full rounded-lg bg-[#080B10] py-3.5 pl-11 pr-4 text-sm text-white placeholder-slate-500 outline-none border border-slate-800 focus:border-emerald-500/50 sm:text-base"
-                />
-              </div>
+          {/* Single Commanding Address Input */}
+          <form onSubmit={handleSubmit} className="mt-9 max-w-xl">
+            <label
+              htmlFor="street-address-input"
+              className="block font-mono-num text-[11px] uppercase tracking-[0.12em] text-[#57534A]"
+            >
+              Start with your street address
+            </label>
+            <div className="mt-2 flex flex-col border border-[#171614] bg-[#FDFCF9] sm:flex-row">
+              <input
+                id="street-address-input"
+                type="text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="410 Terry Ave N, Seattle, WA 98109"
+                aria-label="U.S. street address"
+                autoComplete="street-address"
+                className="flex-1 bg-transparent px-4 py-3.5 text-[15px] text-[#171614] placeholder-[#948D80] outline-none"
+              />
               <button
                 type="submit"
                 disabled={loading || !input.trim()}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-500 px-6 py-3.5 font-display text-sm font-semibold tracking-wide text-slate-950 transition hover:bg-emerald-400 disabled:opacity-40 cursor-pointer shrink-0"
+                className="inline-flex items-center justify-center gap-2 border-t border-[#171614] bg-[#171614] px-6 py-3.5 text-[14px] font-medium text-[#FDFCF9] transition hover:bg-[#2C2A26] disabled:opacity-40 cursor-pointer sm:border-t-0 sm:border-l shrink-0"
               >
                 {loading ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    Geocoding Street...
+                    Looking up…
                   </>
                 ) : (
                   <>
-                    Map My Power Stack
+                    Look Up My Ballot
                     <ArrowRight className="h-4 w-4" />
                   </>
                 )}
               </button>
             </div>
-          </div>
 
-          {error && (
-            <div
-              role="alert"
-              className="mt-3 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-200"
-            >
-              {error}
+            {error && (
+              <p role="alert" className="mt-3 text-[13px] text-[#B42318]">
+                {error}
+              </p>
+            )}
+
+            <div className="mt-3.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[#6B655B]">
+              <span>Try a live street:</span>
+              {SAMPLE_STREETS.map((s) => (
+                <button
+                  key={s.label}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
+                    setInput(s.address);
+                    void onLookup(s.address);
+                  }}
+                  className="underline decoration-[#C7BEB0] underline-offset-4 transition hover:text-[#171614] hover:decoration-[#171614] cursor-pointer"
+                >
+                  {s.label}
+                </button>
+              ))}
             </div>
-          )}
 
-          {/* Zero-friction real Census address lookups */}
-          <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-slate-400">
-            <span className="font-mono-num uppercase tracking-wider text-slate-500">
-              Live Census Lookups:
-            </span>
-            {SAMPLE_ADDRESSES.map((s) => (
+            <p className="mt-4 text-[12px] leading-relaxed text-[#7A7469]">
+              No account required to read your ballot, winning margins, or 60-second briefs.
+              Verification only happens if you choose to put your vote on a contract.
+            </p>
+          </form>
+        </div>
+
+        {/* Right Column: Tangible Printed District Contract Specimen */}
+        <div className="lg:col-span-5 lg:pt-2">
+          <div className="double-rule-sheet border border-[#DCD5C7] bg-[#FDFCF9] p-6 sm:p-7">
+            <div className="flex items-center justify-between border-b border-[#E7E1D5] pb-3 font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#6B655B]">
+              <span>Example Contract Sheet</span>
+              <span>{featured ? `${featured.electionYear} Certified Record` : "Live Record"}</span>
+            </div>
+
+            <div className="mt-4">
+              <div className="font-mono-num text-[11px] uppercase tracking-[0.1em] text-[#57534A]">
+                {featured
+                  ? `${featured.state} · ${OFFICE_TYPE_LABEL[featured.officeType]}`
+                  : "Local & State Ballot"}
+              </div>
+              <h2 className="mt-1 font-editorial text-[22px] font-medium leading-snug text-[#171614]">
+                {featured ? featured.jurisdictionName : "Every Seat Over Your Street"}
+              </h2>
+            </div>
+
+            {/* Stark Margin Callout */}
+            <div className="mt-5 flex items-baseline justify-between border-y border-[#E7E1D5] py-4">
+              <div>
+                <div className="font-mono-num text-[10px] uppercase tracking-[0.12em] text-[#6B655B]">
+                  Last Winning Margin
+                </div>
+                <div className="mt-1 font-editorial text-[34px] font-medium leading-none text-[#B42318]">
+                  {featured
+                    ? `${formatNum(featured.marginVotes)} ${featured.marginVotes === 1 ? "vote" : "votes"}`
+                    : "418 votes"}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="font-mono-num text-[10px] uppercase tracking-[0.12em] text-[#6B655B]">
+                  Pledged Neighbors
+                </div>
+                <div className="mt-1 font-mono-num text-[22px] font-medium leading-none text-[#171614]">
+                  {featured ? formatNum(featured.verifiedBlocCount) : "0"}
+                  <span className="text-[13px] font-normal text-[#847E72]">
+                    {" "}
+                    / {featured ? formatNum(featured.marginVotes) : "418"}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* What a 3-Article Contract looks like */}
+            <div className="mt-5 space-y-3">
+              <div className="font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#6B655B]">
+                Three Plain Deliverables — Zero Slogans
+              </div>
+              <ol className="space-y-2.5 text-[13px] leading-snug text-[#2E2C28]">
+                <li className="flex gap-3">
+                  <span className="font-editorial italic text-[#847E72] w-5 shrink-0">I.</span>
+                  <span>Publish a machine-readable monthly checkbook &amp; contract ledger.</span>
+                </li>
+                <li className="flex gap-3">
+                  <span className="font-editorial italic text-[#847E72] w-5 shrink-0">II.</span>
+                  <span>Enforce binding 30-day review clocks for routine permits &amp; licenses.</span>
+                </li>
+                <li className="flex gap-3">
+                  <span className="font-editorial italic text-[#847E72] w-5 shrink-0">III.</span>
+                  <span>Require 72-hour public reading &amp; line-item diffs before floor votes.</span>
+                </li>
+              </ol>
+            </div>
+
+            {/* Binary Signature Footer */}
+            <div className="mt-6 flex items-center justify-between border-t border-[#E7E1D5] pt-4 text-[12px]">
+              <span className="text-[#57534A]">
+                Candidate signature:{" "}
+                <strong className="font-medium text-[#B42318]">Not yet signed</strong>
+              </span>
               <button
-                key={s.label}
                 type="button"
                 disabled={loading}
                 onClick={() => {
-                  setInput(s.address);
-                  void onLookup(s.address);
+                  const sample = SAMPLE_STREETS[0];
+                  setInput(sample.address);
+                  void onLookup(sample.address);
                 }}
-                className="rounded border border-slate-800 bg-[#0E131B] px-2.5 py-1 font-mono-num text-[11px] text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-300 cursor-pointer"
+                className="font-medium text-[#171614] underline decoration-[#171614] underline-offset-4 hover:text-[#14532D] hover:decoration-[#14532D] cursor-pointer"
               >
-                {s.label}
+                Open a live street →
               </button>
-            ))}
-          </div>
-
-          <p className="mt-3 text-xs text-slate-500">
-            Zero login required to inspect your full power stack, margins, and 60-second Tradeoff Briefs.
-            Verification only triggers when you choose to lock your leverage. Powered live by the U.S.
-            Census Bureau Geocoder &amp; certified public election results.
-          </p>
-        </form>
-
-        {/* Live Nested Leverage Stack Tiers */}
-        <div className="mt-12 grid gap-4 md:grid-cols-3">
-          <div className="rounded-lg border border-slate-800 border-l-2 border-l-emerald-500 bg-[#0E131B]/95 p-5">
-            <div className="flex items-center justify-between">
-              <span className="font-mono-num text-[11px] font-semibold tracking-wider text-emerald-400">
-                TIER 1 · LOCAL
-              </span>
-              <span className="font-mono-num text-xs text-slate-400">200 – 2,500 votes</span>
             </div>
-            <h2 className="mt-2 font-display text-lg font-semibold text-white">
-              Proof of Concept
+          </div>
+        </div>
+      </section>
+
+      {/* Three-Step Editorial Strip */}
+      <section className="double-rule-top py-14">
+        <div className="grid gap-10 md:grid-cols-3 md:gap-12">
+          <div>
+            <div className="font-editorial text-[34px] italic leading-none text-[#847E72]">I.</div>
+            <h2 className="mt-3 font-editorial text-[21px] font-medium text-[#171614]">
+              Find the real number on your street.
             </h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-              School Board, City Council, Mayor, and County Commissions. One organized neighborhood can
-              cross 100% of the winning margin in a single month — proving the mechanism works in real
-              life.
+            <p className="mt-2 text-[14px] leading-[1.65] text-[#57534A]">
+              One address maps every office that governs your home — School Board, City, County,
+              State House, State Senate, Governor, and Congress — next to the exact vote spread from
+              the last election.
             </p>
           </div>
 
-          <div className="rounded-lg border border-slate-800 border-l-2 border-l-sky-500 bg-[#0E131B]/95 p-5">
-            <div className="flex items-center justify-between">
-              <span className="font-mono-num text-[11px] font-semibold tracking-wider text-sky-400">
-                TIER 2 · STATE
-              </span>
-              <span className="font-mono-num text-xs text-slate-400">2,000 – 25,000 votes</span>
-            </div>
-            <h2 className="mt-2 font-display text-lg font-semibold text-white">
-              The Policy Engine
+          <div>
+            <div className="font-editorial text-[34px] italic leading-none text-[#847E72]">II.</div>
+            <h2 className="mt-3 font-editorial text-[21px] font-medium text-[#171614]">
+              Read a 60-second brief before you pledge.
             </h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-              State House, State Senate, and Governor. Where healthcare billing, housing zoning,
-              occupational licensing, electricity rates, and school funding laws actually live.
+            <p className="mt-2 text-[14px] leading-[1.65] text-[#57534A]">
+              Blind clicks just recreate social-media noise. Before your vote counts toward a
+              demand, you review the baseline budget, the strongest honest objection, and confirm
+              which office legally holds power.
             </p>
           </div>
 
-          <div className="rounded-lg border border-slate-800 border-l-2 border-l-amber-500 bg-[#0E131B]/95 p-5">
-            <div className="flex items-center justify-between">
-              <span className="font-mono-num text-[11px] font-semibold tracking-wider text-amber-400">
-                TIER 3 · NATIONAL
-              </span>
-              <span className="font-mono-num text-xs text-slate-400">15,000 – 150,000+ votes</span>
-            </div>
-            <h2 className="mt-2 font-display text-lg font-semibold text-white">
-              The Voting Wall
+          <div>
+            <div className="font-editorial text-[34px] italic leading-none text-[#847E72]">III.</div>
+            <h2 className="mt-3 font-editorial text-[21px] font-medium text-[#171614]">
+              Force a public signature — and audit it.
             </h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-              U.S. House, U.S. Senate, and Presidential state margins. Stacks verified local and state
-              blocs into an undeniable district-by-district federal mandate audited against live Congress
-              roll-call votes.
+            <p className="mt-2 text-[14px] leading-[1.65] text-[#57534A]">
+              When verified neighbors match the last winning margin, candidates face a clean public
+              choice: commit to the three articles with a 90-day plan, or stand on the record
+              declining your block.
             </p>
           </div>
         </div>
+      </section>
 
-        {/* 4 Core Mechanics Bar */}
-        <div className="mt-8 rounded-xl border border-slate-800/90 bg-[#0E131B]/80 p-5">
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="flex gap-3">
-              <Layers className="h-5 w-5 shrink-0 text-emerald-400 mt-0.5" />
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-                  1. Margin-of-Victory Math
-                </div>
-                <p className="mt-1 text-xs text-slate-400">
-                  You don&apos;t need 51% of the district — only more verified constituents than the last
-                  election&apos;s winning spread.
-                </p>
+      {/* Closest Real Races Quotation Table */}
+      {tightRaces.length > 0 && (
+        <section className="border-t border-[#DCD5C7] py-14">
+          <div className="flex flex-wrap items-baseline justify-between gap-4">
+            <div>
+              <div className="font-mono-num text-[11px] uppercase tracking-[0.14em] text-[#6B655B]">
+                Proof That Small Blocs Decide Elections
               </div>
-            </div>
-            <div className="flex gap-3">
-              <BookOpenCheck className="h-5 w-5 shrink-0 text-sky-400 mt-0.5" />
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-                  2. Proof of Understanding
-                </div>
-                <p className="mt-1 text-xs text-slate-400">
-                  Zero blind outrage clicks. Every constituent clears a 60-second Baseline + Steelman
-                  Tradeoff + Jurisdiction Check before pledging.
-                </p>
-              </div>
-            </div>
-            <div className="flex gap-3">
-              <Scale className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-                  3. Binary Candidate Trap
-                </div>
-                <p className="mt-1 text-xs text-slate-400">
-                  No partisan grades. Candidates either publicly commit to the 3 deliverables + 90-day
-                  action plan, or show &ldquo;No Commitment.&rdquo;
-                </p>
-              </div>
-            </div>
-            <div className="flex gap-3">
-              <FileCheck2 className="h-5 w-5 shrink-0 text-purple-400 mt-0.5" />
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-                  4. 90-Day Audit Receipts
-                </div>
-                <p className="mt-1 text-xs text-slate-400">
-                  Post-election scoreboard backed by primary-source roll-call votes, bills, and CSV
-                  budgets — ready for the next primary.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4 text-xs text-slate-400">
-            <div className="font-mono-num">
-              INDEXED LIVE:{" "}
-              <strong className="text-white">{formatNum(health?.totalContests)}</strong> certified
-              contests ·{" "}
-              <strong className="text-white">{formatNum(health?.totalLegislators)}</strong> state
-              legislators ·{" "}
-              <strong className="text-white">{formatNum(health?.totalSchoolDistricts)}</strong> school
-              district budgets
+              <h2 className="mt-1.5 font-editorial text-[28px] font-medium text-[#171614]">
+                The closest certified races on record
+              </h2>
             </div>
             <button
               type="button"
               onClick={onOpenRadar}
-              className="inline-flex items-center gap-1.5 font-mono-num text-xs font-medium text-amber-300 hover:text-amber-200 cursor-pointer"
+              className="text-[13px] font-medium text-[#171614] underline decoration-[#171614] underline-offset-4 hover:text-[#14532D] hover:decoration-[#14532D] cursor-pointer"
             >
-              Inspect Tightest U.S. Margins on Leverage Radar
-              <ArrowRight className="h-3.5 w-3.5" />
+              Browse all {formatNum(health?.totalContests)} certified races →
             </button>
           </div>
-        </div>
-      </section>
+
+          <div className="mt-6 overflow-x-auto border-y border-[#171614]">
+            <table className="w-full text-left text-[13px]">
+              <thead>
+                <tr className="border-b border-[#DCD5C7] font-mono-num text-[10px] uppercase tracking-[0.12em] text-[#6B655B]">
+                  <th className="py-3 pr-4 font-normal">Jurisdiction</th>
+                  <th className="py-3 px-4 font-normal">Office</th>
+                  <th className="py-3 px-4 font-normal">Last Result</th>
+                  <th className="py-3 pl-4 text-right font-normal">Margin</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E7E1D5]">
+                {tightRaces.map((r) => (
+                  <tr key={r.officeKey}>
+                    <td className="py-3.5 pr-4 font-medium text-[#171614]">
+                      {r.jurisdictionName}
+                    </td>
+                    <td className="py-3.5 px-4 font-mono-num text-[12px] text-[#57534A]">
+                      {r.state} · {OFFICE_TYPE_LABEL[r.officeType]}
+                    </td>
+                    <td className="py-3.5 px-4 text-[#57534A]">
+                      {r.winnerName}
+                      {r.runnerUpName ? ` over ${r.runnerUpName}` : ""} ({r.electionYear})
+                    </td>
+                    <td className="py-3.5 pl-4 text-right font-mono-num font-semibold text-[#B42318] whitespace-nowrap">
+                      {formatNum(r.marginVotes)} {r.marginVotes === 1 ? "vote" : "votes"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

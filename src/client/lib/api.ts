@@ -230,31 +230,31 @@ export function formatUsdCompact(n: number | null | undefined): string {
 
 export const TIER_META: Record<
   Tier,
-  { label: string; subtitle: string; badgeClass: string; borderClass: string }
+  { label: string; heading: string; note: string; typicalMargin: string }
 > = {
   local: {
-    label: "TIER 1 · LOCAL",
-    subtitle: "Proof of Concept · Fastest Margin Flip (School Board, City, County)",
-    badgeClass: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-    borderClass: "border-l-emerald-500",
+    label: "Local",
+    heading: "Local · Closest to Home",
+    note: "School boards, cities, and counties — where one organized neighborhood flips the race.",
+    typicalMargin: "200 – 2,500 votes",
   },
   state: {
-    label: "TIER 2 · STATE",
-    subtitle: "The Policy Engine · Healthcare, Housing, Energy & Licensing",
-    badgeClass: "bg-sky-500/15 text-sky-300 border-sky-500/30",
-    borderClass: "border-l-sky-500",
+    label: "State",
+    heading: "State · Where Most Laws Live",
+    note: "Legislatures and governors controlling healthcare billing, housing zoning, utilities, and licensing.",
+    typicalMargin: "2,000 – 25,000 votes",
   },
   national: {
-    label: "TIER 3 · NATIONAL",
-    subtitle: "The Endgame · District-by-District Federal Voting Wall",
-    badgeClass: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-    borderClass: "border-l-amber-500",
+    label: "Federal",
+    heading: "Federal · Congress & White House",
+    note: "U.S. House, U.S. Senate, and your state's electoral margin — audited against live roll-call votes.",
+    typicalMargin: "15,000 – 150,000+ votes",
   },
 };
 
 export const OFFICE_TYPE_LABEL: Record<OfficeType, string> = {
   school_board: "School Board",
-  city: "City / Municipal",
+  city: "City & Mayor",
   county: "County",
   state_house: "State House",
   state_senate: "State Senate",
@@ -263,3 +263,5 @@ export const OFFICE_TYPE_LABEL: Record<OfficeType, string> = {
   us_senate: "U.S. Senate",
   president: "U.S. President",
 };
+
+export const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];

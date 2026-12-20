@@ -3,21 +3,34 @@
 
 @layer base {
   :root {
-    --font-display: "Space Grotesk", -apple-system, BlinkMacSystemFont, sans-serif;
+    --paper: #f5f2eb;
+    --sheet: #fdfcf9;
+    --paper-deep: #ece7dc;
+    --ink: #171614;
+    --ink-muted: #57534a;
+    --ink-faint: #847e72;
+    --rule: #dcd5c7;
+    --rule-strong: #171614;
+    --seal: #14532d;
+    --vermilion: #b42318;
+    --ochre: #92400e;
+    --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
     --font-sans: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
   }
 
   html,
   body {
-    background-color: #080b10;
-    color: #f4f6f9;
+    background-color: var(--paper);
+    color: var(--ink);
     font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
   }
 }
 
-.font-display {
-  font-family: var(--font-display);
+.font-editorial {
+  font-family: var(--font-serif);
+  font-optical-sizing: auto;
 }
 
 .font-mono-num {
@@ -25,38 +38,42 @@
   font-variant-numeric: tabular-nums;
 }
 
-.tactical-grid {
-  background-image:
-    linear-gradient(to right, rgba(148, 163, 184, 0.055) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.055) 1px, transparent 1px);
-  background-size: 40px 40px;
+/* Broadsheet double rule */
+.double-rule-top {
+  border-top: 2px solid var(--ink);
+  box-shadow: inset 0 3px 0 0 var(--paper), inset 0 4px 0 0 var(--ink);
 }
 
-/* Dark Leaflet Overrides */
+.double-rule-sheet {
+  border-top: 2px solid var(--ink);
+  box-shadow: inset 0 3px 0 0 var(--sheet), inset 0 4px 0 0 var(--ink);
+}
+
+/* Muted archival cartography for Leaflet (zero watermark, warm paper tone) */
 .leaflet-container {
-  background: #080b10 !important;
+  background: #ebe6da !important;
   font-family: var(--font-sans) !important;
 }
 
 .leaflet-tile-pane {
-  filter: invert(100%) hue-rotate(180deg) brightness(90%) contrast(94%) saturate(35%);
+  filter: grayscale(85%) sepia(14%) contrast(96%) brightness(101%);
 }
 
 .leaflet-popup-content-wrapper,
 .leaflet-popup-tip {
-  background: #0e131b !important;
-  color: #f4f6f9 !important;
-  border: 1px solid #263142;
-  border-radius: 6px !important;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.6) !important;
+  background: #fdfcf9 !important;
+  color: #171614 !important;
+  border: 1px solid #171614;
+  border-radius: 2px !important;
+  box-shadow: 0 8px 24px rgba(23, 22, 20, 0.14) !important;
 }
 
 .leaflet-control-attribution {
-  background: rgba(8, 11, 16, 0.8) !important;
-  color: #64748b !important;
+  background: rgba(245, 242, 235, 0.88) !important;
+  color: #57534a !important;
   font-size: 10px !important;
 }
 
 .leaflet-control-attribution a {
-  color: #94a3b8 !important;
+  color: #171614 !important;
 }
