@@ -1,17 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
-  Building2,
   Check,
   ChevronRight,
   Flame,
   LayoutList,
   Layers,
   Loader2,
-  MessageCircle,
   RotateCcw,
-  ShieldAlert,
-  Sparkles,
   Star,
   X,
 } from "lucide-react";
@@ -22,7 +18,14 @@ import type {
   RosterPick,
   Tier,
 } from "../../shared/types";
-import { formatNum, formatUsdCompact, OFFICE_TYPE_LABEL } from "../lib/api";
+import {
+  enrichCandidateCard,
+  formatNum,
+  formatUsdCompact,
+  OFFICE_TYPE_LABEL,
+} from "../lib/api";
+import { CandidateAvatar } from "./CandidateAvatar";
+import { getFirstName, InlineCandidateChat } from "./InlineCandidateChat";
 
 interface SwipeBallotDeckProps {
   location: GeocodedLocation;
@@ -31,13 +34,17 @@ interface SwipeBallotDeckProps {
   deckLoading: boolean;
   draftPicks: Record<string, RosterPick>;
   streakCount: number;
-  chatOpen: boolean;
+  onCardEnriched: (
+    cardId: string,
+    patch: {
+      photoUrl: string | null;
+      topPolicies: string[];
+      policySource: string | null;
+      bioSnippet: string | null;
+    }
+  ) => void;
   onDraftCard: (card: DeckCandidateCard) => void;
   onHoldOutSeat: (office: PowerStackOffice) => void;
-  onOpenChat: (
-    card: DeckCandidateCard,
-    actions: { onDraft: () => void; onPass: () => void }
-  ) => void;
   onOpenDossier: (office: PowerStackOffice) => void;
   onSwitchToList: () => void;
   onFinishBallot: () => void;
@@ -50,31 +57,17 @@ interface HistoryEntry {
   candidateOffset: number;
 }
 
-const TIER_BADGE: Record<Tier, { label: string; bg: string; text: string }> = {
-  local: { label: "LOCAL SEAT", bg: "bg-[#E11D48]", text: "text-white" },
-  state: { label: "STATE SEAT", bg: "bg-[#2563EB]", text: "text-white" },
-  national: { label: "FEDERAL SEAT", bg: "bg-[#0B1F3A]", text: "text-white" },
+const TIER_BADGE: Record<Tier, { label: string; bg: string }> = {
+  local: { label: "LOCAL", bg: "bg-[#E11D48]" },
+  state: { label: "STATE", bg: "bg-[#2563EB]" },
+  national: { label: "FEDERAL", bg: "bg-[#0B1F3A]" },
 };
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
-function getFirstName(name: string): string {
-  const clean = name.trim();
-  if (!clean) return "Candidate";
-  const parts = clean.split(/\s+/);
-  return parts[0].length <= 2 && parts[1] ? parts[1] : parts[0];
-}
-
-function partyPillColor(party: string): string {
+function partyBadgeStyle(party: string): string {
   const p = party.toLowerCase();
-  if (p.includes("dem")) return "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]";
-  if (p.includes("rep")) return "bg-[#FFF1F2] text-[#BE123C] border-[#FECDD3]";
-  return "bg-[#F1F5F9] text-[#334155] border-[#CBD5E1]";
+  if (p.includes("dem") || p === "d") return "bg-[#2563EB] text-white";
+  if (p.includes("rep") || p === "r") return "bg-[#E11D48] text-white";
+  return "bg-white/20 text-white backdrop-blur-xs";
 }
 
 export function SwipeBallotDeck({
@@ -84,17 +77,16 @@ export function SwipeBallotDeck({
   deckLoading,
   draftPicks,
   streakCount,
-  chatOpen,
+  onCardEnriched,
   onDraftCard,
   onHoldOutSeat,
-  onOpenChat,
   onOpenDossier,
   onSwitchToList,
   onFinishBallot,
   onChangeAddress,
   onIncrementStreak,
 }: SwipeBallotDeckProps) {
-  // Group deck cards by officeKey preserving Local -> State -> Federal order
+  // Group cards by officeKey
   const cardsByOffice = useMemo(() => {
     const map = new Map<string, DeckCandidateCard[]>();
     for (const c of cards) {
@@ -105,12 +97,28 @@ export function SwipeBallotDeck({
     return map;
   }, [cards]);
 
+  // Order seats so real named politicians with faces appear FIRST (Local named -> State -> Federal -> Open Local Boards)
+  const orderedOffices = useMemo(() => {
+    if (cards.length === 0) return offices;
+    const named: PowerStackOffice[] = [];
+    const seatOnly: PowerStackOffice[] = [];
+    for (const o of offices) {
+      const cList = cardsByOffice.get(o.officeKey) || [];
+      const hasNamed = cList.some((c) => !c.isSeatOnlyCard);
+      if (hasNamed) named.push(o);
+      else seatOnly.push(o);
+    }
+    return [...named, ...seatOnly];
+  }, [offices, cards.length, cardsByOffice]);
+
   const [seatIndex, setSeatIndex] = useState(0);
   const [candidateOffset, setCandidateOffset] = useState(0);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [toast, setToast] = useState<{ id: number; text: string; tone: "blue" | "red" } | null>(
     null
   );
+  const [enrichingIds, setEnrichingIds] = useState<Record<string, boolean>>({});
+  const enrichedAttemptedRef = useRef<Set<string>>(new Set());
 
   // Drag / Swipe Physics State
   const [dragX, setDragX] = useState(0);
@@ -119,7 +127,6 @@ export function SwipeBallotDeck({
   const [flyOutDir, setFlyOutDir] = useState<"left" | "right" | null>(null);
   const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
 
-  // Reset indices if street changes
   useEffect(() => {
     setSeatIndex(0);
     setCandidateOffset(0);
@@ -127,27 +134,74 @@ export function SwipeBallotDeck({
     setDragX(0);
     setDragY(0);
     setFlyOutDir(null);
+    enrichedAttemptedRef.current.clear();
   }, [location.matchedAddress]);
 
-  const currentOffice = offices[seatIndex] || null;
+  const currentOffice = orderedOffices[seatIndex] || null;
   const seatCards = currentOffice ? cardsByOffice.get(currentOffice.officeKey) || [] : [];
   const activeCard = seatCards[candidateOffset] || seatCards[0] || null;
 
+  // Automatically enrich active card + prefetch next 2 seats for instant real photos & 3 main policies!
+  useEffect(() => {
+    const targets: DeckCandidateCard[] = [];
+    if (activeCard && !activeCard.isSeatOnlyCard) targets.push(activeCard);
+
+    // Next candidate in current seat
+    if (seatCards[candidateOffset + 1] && !seatCards[candidateOffset + 1].isSeatOnlyCard) {
+      targets.push(seatCards[candidateOffset + 1]);
+    }
+    // First candidate of next 2 seats
+    for (let look = 1; look <= 2; look++) {
+      const nextOff = orderedOffices[seatIndex + look];
+      if (!nextOff) continue;
+      const nc = (cardsByOffice.get(nextOff.officeKey) || [])[0];
+      if (nc && !nc.isSeatOnlyCard) targets.push(nc);
+    }
+
+    for (const target of targets) {
+      const needsEnrich = target.topPolicies.length === 0 || !target.photoUrl;
+      if (!needsEnrich || enrichedAttemptedRef.current.has(target.id)) continue;
+      enrichedAttemptedRef.current.add(target.id);
+      setEnrichingIds((prev) => ({ ...prev, [target.id]: true }));
+      enrichCandidateCard(target)
+        .then((res) => {
+          onCardEnriched(target.id, res);
+        })
+        .catch(() => {})
+        .finally(() => {
+          setEnrichingIds((prev) => {
+            const copy = { ...prev };
+            delete copy[target.id];
+            return copy;
+          });
+        });
+    }
+  }, [activeCard, candidateOffset, cardsByOffice, onCardEnriched, orderedOffices, seatCards, seatIndex]);
+
   const decidedCount = useMemo(
-    () => offices.filter((o) => Boolean(draftPicks[o.officeKey])).length,
-    [offices, draftPicks]
+    () => orderedOffices.filter((o) => Boolean(draftPicks[o.officeKey])).length,
+    [orderedOffices, draftPicks]
   );
 
   const draftedNamedCount = useMemo(
     () =>
-      offices.filter(
+      orderedOffices.filter(
         (o) => draftPicks[o.officeKey] && draftPicks[o.officeKey].candidateName !== "HOLDING_OUT"
       ).length,
-    [offices, draftPicks]
+    [orderedOffices, draftPicks]
   );
 
   const progressPct =
-    offices.length > 0 ? Math.min(100, Math.round(((seatIndex + (decidedCount === offices.length ? 1 : 0)) / offices.length) * 100)) : 0;
+    orderedOffices.length > 0
+      ? Math.min(
+          100,
+          Math.round(
+            ((seatIndex + (decidedCount === orderedOffices.length ? 1 : 0)) /
+              orderedOffices.length) *
+              100
+          )
+        )
+      : 0;
 
   const showToast = useCallback((text: string, tone: "blue" | "red") => {
     setToast({ id: Date.now(), text, tone });
@@ -155,14 +209,14 @@ export function SwipeBallotDeck({
 
   const advanceToNextSeat = useCallback(
     (nextSeatIdx: number) => {
-      if (nextSeatIdx >= offices.length) {
+      if (nextSeatIdx >= orderedOffices.length) {
         onFinishBallot();
       } else {
         setSeatIndex(nextSeatIdx);
         setCandidateOffset(0);
       }
     },
-    [offices.length, onFinishBallot]
+    [orderedOffices.length, onFinishBallot]
   );
 
   const commitDraft = useCallback(() => {
@@ -246,9 +300,8 @@ export function SwipeBallotDeck({
     setFlyOutDir(null);
   }, [history]);
 
-  // Keyboard controls: Left = Pass, Right = Draft, C = Chat, U = Undo
+  // Keyboard shortcuts (ignored while typing inside the live inline chat input!)
   useEffect(() => {
-    if (chatOpen) return;
     function onKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
       if (
@@ -265,9 +318,6 @@ export function SwipeBallotDeck({
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
         commitDraft();
-      } else if ((e.key === "c" || e.key === "C") && activeCard) {
-        e.preventDefault();
-        onOpenChat(activeCard, { onDraft: commitDraft, onPass: commitPass });
       } else if ((e.key === "u" || e.key === "U") && history.length > 0) {
         e.preventDefault();
         handleUndo();
@@ -275,11 +325,9 @@ export function SwipeBallotDeck({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeCard, chatOpen, commitDraft, commitPass, handleUndo, history.length, onOpenChat]);
+  }, [commitDraft, commitPass, handleUndo, history.length]);
 
-  // Pointer drag handlers for Tinder swipe physics
   function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    // Do not hijack button/link clicks inside the card
     const target = e.target as HTMLElement;
     if (target.closest("button") || target.closest("a")) return;
     pointerStartRef.current = { x: e.clientX, y: e.clientY };
@@ -290,7 +338,7 @@ export function SwipeBallotDeck({
   function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
     if (!isDragging || !pointerStartRef.current) return;
     setDragX(e.clientX - pointerStartRef.current.x);
-    setDragY((e.clientY - pointerStartRef.current.y) * 0.25);
+    setDragY((e.clientY - pointerStartRef.current.y) * 0.22);
   }
 
   function handlePointerUp() {
@@ -309,10 +357,10 @@ export function SwipeBallotDeck({
 
   const cardTransform =
     flyOutDir === "right"
-      ? "translateX(140%) rotate(16deg)"
+      ? "translateX(130%) rotate(14deg)"
       : flyOutDir === "left"
-        ? "translateX(-140%) rotate(-16deg)"
-        : `translateX(${dragX}px) translateY(${dragY}px) rotate(${dragX * 0.045}deg)`;
+        ? "translateX(-130%) rotate(-14deg)"
+        : `translateX(${dragX}px) translateY(${dragY}px) rotate(${dragX * 0.04}deg)`;
 
   const draftStampOpacity =
     flyOutDir === "right" ? 1 : Math.min(1, Math.max(0, (dragX - 30) / 80));
@@ -323,10 +371,12 @@ export function SwipeBallotDeck({
     ? `${location.placeName.replace(/\s+(city|town|village)$/i, "")}, ${location.state}`
     : `${location.countyName || location.stateName}, ${location.state}`;
 
+  const isEnrichingActive = activeCard ? Boolean(enrichingIds[activeCard.id]) : false;
+
   return (
-    <div className="neo-patriotic-bg min-h-[calc(100vh-70px)] pb-12">
-      <div className="mx-auto max-w-4xl px-4 pt-4 sm:px-8 sm:pt-5">
-        {/* TOP COMPACT CONTROL ROW: Address + Mode Toggle + Finish */}
+    <div className="neo-patriotic-bg min-h-[calc(100vh-70px)] pb-10">
+      <div className="mx-auto max-w-6xl px-4 pt-4 sm:px-8 sm:pt-5">
+        {/* TOP COMPACT BAR */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white border border-[#DCE4F0] px-3 py-1 text-[12px] font-bold text-[#0B1F3A] shadow-2xs">
@@ -343,7 +393,6 @@ export function SwipeBallotDeck({
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Swipe Deck vs Full List Switch */}
             <div className="inline-flex rounded-full bg-white border-2 border-[#DCE4F0] p-0.5 shadow-2xs">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0B1F3A] px-3 py-1 text-[12px] font-bold text-white">
                 <Layers className="h-3.5 w-3.5" />
@@ -365,23 +414,23 @@ export function SwipeBallotDeck({
                 onClick={onFinishBallot}
                 className="inline-flex items-center gap-1.5 rounded-full bg-[#2563EB] px-3.5 py-1.5 text-[12px] font-extrabold text-white shadow-sm hover:bg-[#1D4ED8] cursor-pointer"
               >
-                View Ballot ({decidedCount}/{offices.length})
+                View Ballot ({decidedCount}/{orderedOffices.length})
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
         </div>
 
-        {/* DUOLINGO-STYLE JOURNEY PROGRESS BAR & STREAK HEADER */}
-        <div className="mt-3.5 rounded-2xl bg-white border-2 border-[#DCE4F0] px-4 py-3 shadow-xs">
+        {/* SLIM DUOLINGO PROGRESS BAR + SEAT PILLS */}
+        <div className="mt-3 rounded-2xl bg-white border-2 border-[#DCE4F0] px-4 py-2.5 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
             <div className="flex items-center gap-2">
               <span className="font-mono-num font-extrabold uppercase tracking-wider text-[#0B1F3A]">
-                Seat {Math.min(seatIndex + 1, offices.length)} of {offices.length}
+                Seat {Math.min(seatIndex + 1, orderedOffices.length)} of {orderedOffices.length}
               </span>
               <span className="text-[#CBD5E1]">·</span>
               <span className="font-semibold text-[#475B78]">
-                Local → State → Federal
+                Swipe left/right &amp; talk directly to AI-them
               </span>
             </div>
 
@@ -397,17 +446,15 @@ export function SwipeBallotDeck({
             </div>
           </div>
 
-          {/* Animated Progress Track */}
-          <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#E8EEF6]">
+          <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[#E8EEF6]">
             <div
               className="h-full rounded-full patriotic-stripe transition-all duration-300"
               style={{ width: `${Math.max(8, progressPct)}%` }}
             />
           </div>
 
-          {/* Clickable Seat Dots so User Can Jump Anywhere */}
-          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-            {offices.map((o, idx) => {
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {orderedOffices.map((o, idx) => {
               const pick = draftPicks[o.officeKey];
               const isCurrent = idx === seatIndex;
               return (
@@ -439,422 +486,352 @@ export function SwipeBallotDeck({
           </div>
         </div>
 
-        {/* CENTER STAGE: SWIPEABLE POLITICIAN CARD DECK */}
-        <div className="relative mx-auto mt-5 max-w-[490px]">
-          {/* Floating Toast Feedback */}
-          {toast && (
-            <div
-              key={toast.id}
-              className={`animate-toast pointer-events-none absolute -top-4 left-1/2 z-30 rounded-full px-4 py-1.5 font-display text-[13px] font-extrabold text-white shadow-lg ${
-                toast.tone === "blue" ? "bg-[#2563EB]" : "bg-[#E11D48]"
-              }`}
-            >
-              {toast.text}
-            </div>
-          )}
-
-          {deckLoading || !activeCard || !currentOffice ? (
-            <div className="flex min-h-[420px] flex-col items-center justify-center rounded-3xl bg-white border-2 border-[#DCE4F0] p-10 text-center shadow-lg">
-              <Loader2 className="h-9 w-9 animate-spin text-[#2563EB]" />
-              <p className="mt-4 font-display text-[18px] font-extrabold text-[#0B1F3A]">
-                Dealing your real street ballot…
-              </p>
-              <p className="mt-1 text-[13px] text-[#6C7F99]">
-                Pulling FEC fundraising, PAC ads &amp; 119th Congress votes
-              </p>
-            </div>
-          ) : (
-            <div className="select-none">
-              {/* Card Stack Wrapper (ONLY around the card, never overlapping the action dock!) */}
-              <div className="relative">
-                {/* Physical Deck Stack Depth Layers */}
+        {/* MAIN 2-COLUMN SPLIT STAGE: LEFT = PHOTO SWIPE CARD, RIGHT = ALWAYS-OPEN TALK TO AI THEM */}
+        {deckLoading || !activeCard || !currentOffice ? (
+          <div className="mt-5 flex min-h-[460px] flex-col items-center justify-center rounded-3xl bg-white border-2 border-[#DCE4F0] p-10 text-center shadow-lg">
+            <Loader2 className="h-9 w-9 animate-spin text-[#2563EB]" />
+            <p className="mt-4 font-display text-[18px] font-extrabold text-[#0B1F3A]">
+              Loading your street&apos;s candidates &amp; official portraits…
+            </p>
+            <p className="mt-1 text-[13px] text-[#6C7F99]">
+              Pulling real photos, FEC fundraising, 119th Congress bills &amp; voting records
+            </p>
+          </div>
+        ) : (
+          <div className="mt-4 grid gap-6 lg:grid-cols-12 lg:items-stretch">
+            {/* LEFT COLUMN: TINDER PHOTO CARD + 3 MAIN POLICIES + PASS/DRAFT DOCK */}
+            <div className="relative lg:col-span-6 flex flex-col">
+              {/* Floating Toast Feedback */}
+              {toast && (
                 <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-6 -bottom-3.5 h-12 rounded-3xl bg-[#DBEAFE] border-2 border-[#BFDBFE] -rotate-2"
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-3 -bottom-1.5 h-12 rounded-3xl bg-white border-2 border-[#DCE4F0] rotate-1"
-                />
-
-                {/* Active Draggable Politician Card */}
-                <div
-                  key={activeCard.id}
-                  onPointerDown={handlePointerDown}
-                  onPointerMove={handlePointerMove}
-                  onPointerUp={handlePointerUp}
-                  onPointerCancel={handlePointerUp}
-                  style={{
-                    transform: cardTransform,
-                    transition: isDragging
-                      ? "none"
-                      : "transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)",
-                    touchAction: "pan-y",
-                  }}
-                  className="animate-card-in relative cursor-grab active:cursor-grabbing overflow-hidden rounded-3xl bg-white border-2 border-[#0B1F3A] shadow-[0_18px_44px_rgba(11,31,58,0.13)]"
+                  key={toast.id}
+                  className={`animate-toast pointer-events-none absolute -top-3.5 left-1/2 z-30 rounded-full px-4 py-1.5 font-display text-[13px] font-extrabold text-white shadow-lg ${
+                    toast.tone === "blue" ? "bg-[#2563EB]" : "bg-[#E11D48]"
+                  }`}
                 >
-                {/* Live Tinder-style Swipe Stamp Overlays */}
-                {draftStampOpacity > 0.05 && (
-                  <div
-                    style={{ opacity: draftStampOpacity }}
-                    className="pointer-events-none absolute top-16 left-5 z-20 -rotate-12 rounded-2xl border-4 border-[#2563EB] bg-white/95 px-4 py-1.5 font-display text-[24px] font-extrabold tracking-wider text-[#2563EB] shadow-lg"
-                  >
-                    ★ DRAFT
-                  </div>
-                )}
-                {passStampOpacity > 0.05 && (
-                  <div
-                    style={{ opacity: passStampOpacity }}
-                    className="pointer-events-none absolute top-16 right-5 z-20 rotate-12 rounded-2xl border-4 border-[#E11D48] bg-white/95 px-4 py-1.5 font-display text-[24px] font-extrabold tracking-wider text-[#E11D48] shadow-lg"
-                  >
-                    ✕ PASS
-                  </div>
-                )}
-
-                {/* CARD TOP BANNER: Tier + Jurisdiction + Swing Margin */}
-                <div className="bg-[#0B1F3A] px-5 py-3.5 text-white">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className={`shrink-0 rounded-full px-2.5 py-0.5 font-mono-num text-[10px] font-bold uppercase tracking-wider ${
-                          TIER_BADGE[activeCard.tier].bg
-                        } ${TIER_BADGE[activeCard.tier].text}`}
-                      >
-                        {TIER_BADGE[activeCard.tier].label}
-                      </span>
-                      <span className="truncate font-mono-num text-[11px] font-bold text-[#CBD5E1]">
-                        {OFFICE_TYPE_LABEL[activeCard.officeType]}
-                      </span>
-                    </div>
-
-                    {activeCard.marginVotes !== null ? (
-                      <span className="shrink-0 rounded-full bg-[#E11D48] px-2.5 py-0.5 font-mono-num text-[11px] font-extrabold text-white">
-                        Swing: {formatNum(activeCard.marginVotes)} votes
-                      </span>
-                    ) : activeCard.schoolFinance?.totalRevenue ? (
-                      <span className="shrink-0 rounded-full bg-[#2563EB] px-2.5 py-0.5 font-mono-num text-[11px] font-extrabold text-white">
-                        Budget: {formatUsdCompact(activeCard.schoolFinance.totalRevenue)}
-                      </span>
-                    ) : (
-                      <span className="shrink-0 rounded-full bg-white/15 px-2.5 py-0.5 font-mono-num text-[10px] font-bold text-[#E2E8F0]">
-                        Local Authority
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="mt-1.5 flex items-center justify-between gap-2">
-                    <div className="truncate text-[13px] font-semibold text-white/90">
-                      {activeCard.jurisdictionName}
-                    </div>
-                    {!activeCard.isSeatOnlyCard && activeCard.totalCandidatesInSeat > 1 && (
-                      <span className="shrink-0 font-mono-num text-[11px] font-bold text-[#93C5FD]">
-                        Contender {activeCard.candidateIndex + 1} of{" "}
-                        {activeCard.totalCandidatesInSeat}
-                      </span>
-                    )}
-                  </div>
+                  {toast.text}
                 </div>
+              )}
 
-                {/* CARD BODY */}
-                <div className="p-4 sm:p-5">
-                  {/* Politician Identity */}
-                  <div className="flex items-center gap-3.5">
-                    <div
-                      className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl font-display text-[20px] font-extrabold text-white shadow-md ${
-                        activeCard.isSeatOnlyCard
-                          ? "bg-gradient-to-br from-[#0B1F3A] to-[#475B78]"
-                          : activeCard.party.toLowerCase().includes("rep")
-                            ? "bg-gradient-to-br from-[#BE123C] to-[#E11D48]"
-                            : activeCard.party.toLowerCase().includes("dem")
-                              ? "bg-gradient-to-br from-[#1E3A8A] to-[#2563EB]"
-                              : "bg-gradient-to-br from-[#0B1F3A] to-[#2563EB]"
-                      }`}
-                    >
-                      {activeCard.isSeatOnlyCard ? (
-                        <Building2 className="h-6 w-6" />
-                      ) : (
-                        getInitials(activeCard.candidateName)
-                      )}
-                    </div>
+              <div className="select-none flex-1 flex flex-col">
+                {/* Stacked Card Container (wraps ONLY the swipe card!) */}
+                <div className="relative flex-1 flex flex-col">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-6 -bottom-3 h-10 rounded-3xl bg-[#DBEAFE] border-2 border-[#BFDBFE] -rotate-1"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-3 -bottom-1.5 h-10 rounded-3xl bg-white border-2 border-[#DCE4F0] rotate-1"
+                  />
 
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`rounded-full border px-2.5 py-0.5 font-mono-num text-[10px] font-bold uppercase ${partyPillColor(
-                            activeCard.party
-                          )}`}
-                        >
-                          {activeCard.party}
-                        </span>
-                        <span className="rounded-full bg-[#F4F7FB] border border-[#DCE4F0] px-2.5 py-0.5 font-mono-num text-[10px] font-bold uppercase text-[#475B78]">
-                          {activeCard.role === "incumbent"
-                            ? activeCard.officeType === "president"
-                              ? `${activeCard.electionYear || 2024} State Winner`
-                              : "Current Holder"
-                            : activeCard.role === "filed_2026"
-                              ? "2026 FEC Filed"
-                              : activeCard.role === "open_seat"
-                                ? "Local Board"
-                                : "Contender"}
-                        </span>
-                      </div>
-
-                      <h2 className="mt-1 font-display text-[22px] font-extrabold leading-tight text-[#0B1F3A] sm:text-[24px]">
-                        {activeCard.candidateName}
-                      </h2>
-
-                      <p className="mt-0.5 text-[12px] font-semibold text-[#6C7F99]">
-                        {activeCard.isSeatOnlyCard
-                          ? "Individual local candidates not yet indexed — inspect budget & ask AI"
-                          : activeCard.lastVotes !== null
-                            ? `Earned ${formatNum(activeCard.lastVotes)} certified votes (${activeCard.electionYear})`
-                            : "Active candidate on official filing record"}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* 4 SCANNABLE REAL-DATA STAT TILES */}
-                  <div className="mt-4 grid grid-cols-2 gap-2.5">
-                    {/* Tile 1: Campaign Money or School Revenue */}
-                    <div className="rounded-2xl bg-[#F4F7FB] border border-[#DCE4F0] p-3">
-                      <div className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#6C7F99]">
-                        {activeCard.schoolFinance?.totalRevenue && activeCard.totalReceipts === null
-                          ? "Annual Budget"
-                          : "Money Raised"}
-                      </div>
-                      <div className="mt-0.5 font-mono-num text-[20px] font-extrabold text-[#0B1F3A]">
-                        {activeCard.totalReceipts !== null
-                          ? formatUsdCompact(activeCard.totalReceipts)
-                          : activeCard.schoolFinance?.totalRevenue
-                            ? formatUsdCompact(activeCard.schoolFinance.totalRevenue)
-                            : "Local Filing"}
-                      </div>
-                      <div className="text-[11px] font-semibold text-[#475B78] truncate">
-                        {activeCard.individualSharePct !== null
-                          ? `${activeCard.individualSharePct}% individual donors`
-                          : activeCard.schoolFinance?.enrollment
-                            ? `${formatNum(activeCard.schoolFinance.enrollment)} students`
-                            : "State / local finance"}
-                      </div>
-                    </div>
-
-                    {/* Tile 2: Outside Super PAC Ads or Per-Pupil Spend */}
-                    <div
-                      className={`rounded-2xl border p-3 ${
-                        activeCard.pacSupportSpend + activeCard.pacOpposeSpend > 0
-                          ? "bg-[#FFF1F2] border-[#FECDD3]"
-                          : "bg-[#F4F7FB] border-[#DCE4F0]"
-                      }`}
-                    >
+                  {/* ACTIVE PHOTO SWIPE CARD */}
+                  <div
+                    key={activeCard.id}
+                    onPointerDown={handlePointerDown}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    onPointerCancel={handlePointerUp}
+                    style={{
+                      transform: cardTransform,
+                      transition: isDragging
+                        ? "none"
+                        : "transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)",
+                      touchAction: "pan-y",
+                    }}
+                    className="animate-card-in relative flex-1 flex flex-col cursor-grab active:cursor-grabbing overflow-hidden rounded-3xl bg-white border-2 border-[#0B1F3A] shadow-[0_18px_44px_rgba(11,31,58,0.13)]"
+                  >
+                    {/* Live Drag Stamps */}
+                    {draftStampOpacity > 0.05 && (
                       <div
-                        className={`font-mono-num text-[10px] font-bold uppercase tracking-wider ${
-                          activeCard.pacSupportSpend + activeCard.pacOpposeSpend > 0
-                            ? "text-[#BE123C]"
-                            : "text-[#6C7F99]"
-                        }`}
+                        style={{ opacity: draftStampOpacity }}
+                        className="pointer-events-none absolute top-14 left-5 z-30 -rotate-12 rounded-2xl border-4 border-[#2563EB] bg-white/95 px-4 py-1.5 font-display text-[24px] font-extrabold tracking-wider text-[#2563EB] shadow-lg"
                       >
-                        {activeCard.schoolFinance?.perPupilSpending &&
-                        activeCard.pacSupportSpend + activeCard.pacOpposeSpend === 0
-                          ? "Per-Pupil Spend"
-                          : "Outside PAC Ads"}
+                        ★ DRAFT
                       </div>
+                    )}
+                    {passStampOpacity > 0.05 && (
                       <div
-                        className={`mt-0.5 font-mono-num text-[20px] font-extrabold ${
-                          activeCard.pacSupportSpend + activeCard.pacOpposeSpend > 0
-                            ? "text-[#E11D48]"
-                            : "text-[#0B1F3A]"
-                        }`}
+                        style={{ opacity: passStampOpacity }}
+                        className="pointer-events-none absolute top-14 right-5 z-30 rotate-12 rounded-2xl border-4 border-[#E11D48] bg-white/95 px-4 py-1.5 font-display text-[24px] font-extrabold tracking-wider text-[#E11D48] shadow-lg"
                       >
-                        {activeCard.pacSupportSpend + activeCard.pacOpposeSpend > 0
-                          ? formatUsdCompact(
-                              activeCard.pacSupportSpend + activeCard.pacOpposeSpend
-                            )
-                          : activeCard.schoolFinance?.perPupilSpending
-                            ? `$${formatNum(activeCard.schoolFinance.perPupilSpending)}`
-                            : "$0 Recorded"}
+                        ✕ PASS
                       </div>
-                      <div className="text-[11px] font-semibold text-[#475B78] truncate">
-                        {activeCard.pacSupportSpend + activeCard.pacOpposeSpend > 0
-                          ? "Super PAC ad blitz"
-                          : activeCard.schoolFinance?.perPupilSpending
-                            ? "Census F-33 official"
-                            : "No federal PAC ads"}
+                    )}
+
+                    {/* MAGAZINE-GRADE PORTRAIT + IDENTITY HEADER (Zero Cropped Heads!) */}
+                    <div className="bg-[#0B1F3A] text-white shrink-0">
+                      <div className="flex items-stretch">
+                        {/* Vertical Uncropped Official Portrait Frame */}
+                        <div className="relative w-[148px] sm:w-[166px] h-[196px] sm:h-[208px] shrink-0">
+                          <CandidateAvatar
+                            name={activeCard.candidateName}
+                            party={activeCard.party}
+                            photoUrl={activeCard.photoUrl}
+                            isSeatOnly={activeCard.isSeatOnlyCard}
+                            variant="hero"
+                            className="h-full w-full"
+                          />
+                          {!activeCard.isSeatOnlyCard && activeCard.totalCandidatesInSeat > 1 && (
+                            <span className="absolute bottom-2.5 left-2.5 z-20 rounded-full bg-[#0B1F3A]/85 backdrop-blur-xs border border-white/20 px-2 py-0.5 font-mono-num text-[10px] font-bold text-white">
+                              {activeCard.candidateIndex + 1}/{activeCard.totalCandidatesInSeat}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Right Header Identity + Margin */}
+                        <div className="flex-1 min-w-0 p-4 flex flex-col justify-between">
+                          <div>
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 font-mono-num text-[10px] font-extrabold uppercase tracking-wider text-white whitespace-nowrap ${
+                                  TIER_BADGE[activeCard.tier].bg
+                                }`}
+                              >
+                                {TIER_BADGE[activeCard.tier].label} ·{" "}
+                                {OFFICE_TYPE_LABEL[activeCard.officeType]}
+                              </span>
+
+                              {activeCard.marginVotes !== null ? (
+                                <span className="rounded-full bg-[#E11D48] px-2.5 py-0.5 font-mono-num text-[10px] font-extrabold text-white whitespace-nowrap">
+                                  Swing: {formatNum(activeCard.marginVotes)}
+                                </span>
+                              ) : activeCard.schoolFinance?.totalRevenue ? (
+                                <span className="rounded-full bg-[#2563EB] px-2.5 py-0.5 font-mono-num text-[10px] font-extrabold text-white whitespace-nowrap">
+                                  {formatUsdCompact(activeCard.schoolFinance.totalRevenue)}/yr
+                                </span>
+                              ) : null}
+                            </div>
+
+                            <h2 className="mt-2.5 font-display text-[23px] sm:text-[26px] font-extrabold leading-[1.08] tracking-tight text-white">
+                              {activeCard.candidateName}
+                            </h2>
+
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 font-mono-num text-[10px] font-extrabold uppercase whitespace-nowrap ${partyBadgeStyle(
+                                  activeCard.party
+                                )}`}
+                              >
+                                {activeCard.party}
+                              </span>
+                              <span className="rounded-full bg-white/12 px-2.5 py-0.5 font-mono-num text-[10px] font-bold uppercase text-[#DBEAFE] whitespace-nowrap">
+                                {activeCard.role === "incumbent"
+                                  ? activeCard.officeType === "president"
+                                    ? `${activeCard.electionYear || 2024} Winner`
+                                    : "Current Holder"
+                                  : activeCard.role === "filed_2026"
+                                    ? "2026 Challenger"
+                                    : activeCard.role === "open_seat"
+                                      ? "Local Board"
+                                      : "Contender"}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="mt-3 pt-2.5 border-t border-white/12 text-[12px] font-semibold text-[#CBD5E1] leading-snug">
+                            <div className="truncate text-white/95">
+                              {activeCard.jurisdictionName}
+                            </div>
+                            {activeCard.lastVotes !== null && (
+                              <div className="mt-0.5 font-mono-num text-[11px] text-[#93C5FD]">
+                                {formatNum(activeCard.lastVotes)} votes ({activeCard.electionYear})
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       </div>
+                      <div className="h-[3px] w-full patriotic-stripe" />
                     </div>
 
-                    {/* Tile 3: Floor Attendance OR Verified Neighbors Pledged */}
-                    <div className="rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE] p-3">
-                      <div className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#1D4ED8]">
-                        {activeCard.attendancePct !== null ? "Showed Up To Vote" : "Swing Bloc"}
-                      </div>
-                      <div className="mt-0.5 font-mono-num text-[20px] font-extrabold text-[#1E40AF]">
-                        {activeCard.attendancePct !== null
-                          ? `${activeCard.attendancePct}%`
-                          : `${formatNum(activeCard.verifiedBlocCount)} Pledged`}
-                      </div>
-                      <div className="text-[11px] font-semibold text-[#1D4ED8] truncate">
-                        {activeCard.votesCast !== null
-                          ? `${formatNum(activeCard.votesCast)} / ${formatNum(activeCard.totalVotesRecorded)} roll calls`
-                          : activeCard.marginVotes
-                            ? `of ${formatNum(activeCard.marginVotes)} needed`
-                            : "Open to organize"}
-                      </div>
-                    </div>
-
-                    {/* Tile 4: Doing The Work Now & Weekly Town Hall */}
-                    <div className="rounded-2xl bg-[#F4F7FB] border border-[#DCE4F0] p-3">
-                      <div className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#6C7F99]">
-                        Work &amp; Town Hall
-                      </div>
-                      <div className="mt-0.5 font-mono-num text-[18px] font-extrabold text-[#0B1F3A]">
-                        {activeCard.weeklyTownHallPledged
-                          ? "✓ Weekly Live"
-                          : `${activeCard.workLogCount} Logged`}
-                      </div>
-                      <div
-                        className={`text-[11px] font-semibold truncate ${
-                          activeCard.weeklyTownHallPledged ? "text-[#2563EB]" : "text-[#E11D48]"
-                        }`}
-                      >
-                        {activeCard.weeklyTownHallPledged
-                          ? `${activeCard.workLogCount} proof-of-work items`
-                          : "No weekly town hall yet"}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 1-LINE REAL RECEIPT STRIP (Latest Real Congress Vote OR Top Local Demand) */}
-                  <div className="mt-4 rounded-2xl bg-[#F8FAFC] border border-[#DCE4F0] px-4 py-3">
-                    {activeCard.recentVotes.length > 0 ? (
+                    {/* CARD BODY: 3 MAIN POLICIES / CAUSES + COMPACT REAL STATS */}
+                    <div className="flex-1 flex flex-col justify-between p-4 sm:p-5">
+                      {/* 3 MAIN POLICIES THEY WANT TO PASS OR CAUSES THEY CARE ABOUT */}
                       <div>
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#475B78]">
-                            Latest 119th Congress Vote ({activeCard.recentVotes[0].voteDate})
+                          <span className="font-mono-num text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#0B1F3A]">
+                            ★ 3 Main Policies &amp; Causes
                           </span>
-                          <span
-                            className={`rounded-full px-2 py-0.5 font-mono-num text-[10px] font-extrabold ${
-                              activeCard.recentVotes[0].vote === "YEA"
-                                ? "bg-[#DBEAFE] text-[#1D4ED8]"
-                                : "bg-[#FFE4E6] text-[#BE123C]"
+                          <span className="font-mono-num text-[10px] font-semibold text-[#6C7F99] truncate">
+                            {activeCard.policySource ||
+                              (isEnrichingActive ? "Reading public record…" : "Official Record")}
+                          </span>
+                        </div>
+
+                        <div className="mt-2.5 space-y-2">
+                          {activeCard.topPolicies.length > 0 ? (
+                            activeCard.topPolicies.slice(0, 3).map((policy, idx) => (
+                              <div
+                                key={idx}
+                                className="flex items-start gap-2.5 rounded-xl bg-[#F4F7FB] border border-[#DCE4F0] px-3 py-2"
+                              >
+                                <span
+                                  className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono-num text-[10px] font-extrabold text-white ${
+                                    idx === 0
+                                      ? "bg-[#2563EB]"
+                                      : idx === 1
+                                        ? "bg-[#0B1F3A]"
+                                        : "bg-[#E11D48]"
+                                  }`}
+                                >
+                                  {idx + 1}
+                                </span>
+                                <span className="text-[13px] font-bold leading-snug text-[#0B1F3A]">
+                                  {policy}
+                                </span>
+                              </div>
+                            ))
+                          ) : isEnrichingActive ? (
+                            <div className="space-y-2">
+                              {[1, 2, 3].map((n) => (
+                                <div
+                                  key={n}
+                                  className="h-9 w-full animate-pulse rounded-xl bg-[#EEF3FA]"
+                                />
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="rounded-xl bg-[#F8FAFC] border border-[#DCE4F0] px-3.5 py-2.5 text-[12px] font-medium text-[#475B78]">
+                              No public policy slate indexed yet for this candidate. Ask{" "}
+                              <strong className="text-[#0B1F3A]">
+                                AI {getFirstName(activeCard.candidateName)}
+                              </strong>{" "}
+                              on the right or open the dossier to demand a 3-article contract.
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* COMPACT REAL-RECORD NUMBERS STRIP */}
+                      <div className="mt-4 grid grid-cols-4 gap-1.5 text-center">
+                        <div className="rounded-xl bg-[#F4F7FB] border border-[#DCE4F0] px-2 py-2">
+                          <div className="font-mono-num text-[9px] font-bold uppercase text-[#6C7F99]">
+                            {activeCard.schoolFinance?.totalRevenue &&
+                            activeCard.totalReceipts === null
+                              ? "Budget"
+                              : "Raised"}
+                          </div>
+                          <div className="mt-0.5 font-mono-num text-[13px] font-extrabold text-[#0B1F3A] truncate">
+                            {activeCard.totalReceipts !== null
+                              ? formatUsdCompact(activeCard.totalReceipts)
+                              : activeCard.schoolFinance?.totalRevenue
+                                ? formatUsdCompact(activeCard.schoolFinance.totalRevenue)
+                                : "Local"}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-[#FFF1F2] border border-[#FECDD3] px-2 py-2">
+                          <div className="font-mono-num text-[9px] font-bold uppercase text-[#BE123C]">
+                            PAC Ads
+                          </div>
+                          <div className="mt-0.5 font-mono-num text-[13px] font-extrabold text-[#E11D48] truncate">
+                            {activeCard.pacSupportSpend + activeCard.pacOpposeSpend > 0
+                              ? formatUsdCompact(
+                                  activeCard.pacSupportSpend + activeCard.pacOpposeSpend
+                                )
+                              : "$0"}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] px-2 py-2">
+                          <div className="font-mono-num text-[9px] font-bold uppercase text-[#1D4ED8]">
+                            {activeCard.attendancePct !== null ? "Showed Up" : "Bloc"}
+                          </div>
+                          <div className="mt-0.5 font-mono-num text-[13px] font-extrabold text-[#1E40AF] truncate">
+                            {activeCard.attendancePct !== null
+                              ? `${activeCard.attendancePct}%`
+                              : `${formatNum(activeCard.verifiedBlocCount)}`}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-[#F4F7FB] border border-[#DCE4F0] px-2 py-2">
+                          <div className="font-mono-num text-[9px] font-bold uppercase text-[#6C7F99]">
+                            Town Hall
+                          </div>
+                          <div
+                            className={`mt-0.5 font-mono-num text-[12px] font-extrabold truncate ${
+                              activeCard.weeklyTownHallPledged
+                                ? "text-[#2563EB]"
+                                : "text-[#E11D48]"
                             }`}
                           >
-                            VOTED {activeCard.recentVotes[0].vote}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-[12px] font-semibold text-[#0B1F3A] line-clamp-2">
-                          {activeCard.recentVotes[0].billCode
-                            ? `${activeCard.recentVotes[0].billCode}: `
-                            : ""}
-                          {activeCard.recentVotes[0].title}
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="flex items-start gap-2.5">
-                        <ShieldAlert className="h-4 w-4 shrink-0 text-[#2563EB] mt-0.5" />
-                        <div>
-                          <div className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#475B78]">
-                            #1 Issue This Office Controls
+                            {activeCard.weeklyTownHallPledged ? "✓ Weekly" : "None yet"}
                           </div>
-                          <p className="mt-0.5 text-[12px] font-semibold text-[#0B1F3A]">
-                            {activeCard.topDemandTitle ||
-                              "Set measurable deliverables & hold open weekly town halls"}
-                          </p>
                         </div>
                       </div>
-                    )}
-                  </div>
 
-                  {/* Subtle Footer Links inside Card */}
-                  <div className="mt-3.5 flex items-center justify-between text-[12px]">
-                    <button
-                      type="button"
-                      disabled={history.length === 0}
-                      onClick={handleUndo}
-                      className="inline-flex items-center gap-1 font-bold text-[#6C7F99] hover:text-[#0B1F3A] disabled:opacity-30 cursor-pointer"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      Undo
-                    </button>
+                      {/* Footer Utility Links */}
+                      <div className="mt-3 flex items-center justify-between text-[12px]">
+                        <button
+                          type="button"
+                          disabled={history.length === 0}
+                          onClick={handleUndo}
+                          className="inline-flex items-center gap-1 font-bold text-[#6C7F99] hover:text-[#0B1F3A] disabled:opacity-30 cursor-pointer"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Undo
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onOpenDossier(currentOffice)}
-                      className="inline-flex items-center gap-1 font-bold text-[#2563EB] hover:text-[#0B1F3A] cursor-pointer"
-                    >
-                      Full Dossier &amp; 60s Brief
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenDossier(currentOffice)}
+                          className="inline-flex items-center gap-1 font-bold text-[#2563EB] hover:text-[#0B1F3A] cursor-pointer"
+                        >
+                          Full Dossier &amp; 60s Brief
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-              </div>
 
-              {/* CHUNKY TACTILE 3-BUTTON TINDER ACTION DOCK */}
-              <div className="mt-7 grid grid-cols-12 items-stretch gap-3">
-                {/* PASS */}
-                <button
-                  type="button"
-                  onClick={commitPass}
-                  className="btn-arcade-red col-span-3 flex flex-col items-center justify-center rounded-2xl py-3.5 cursor-pointer shadow-md"
-                >
-                  <X className="h-6 w-6 stroke-[3]" />
-                  <span className="mt-0.5 font-display text-[12px] font-extrabold uppercase tracking-wider">
-                    {activeCard.isSeatOnlyCard ? "Skip" : "Pass"}
-                  </span>
-                </button>
+                {/* BIG TACTILE 2-BUTTON PASS / DRAFT DOCK */}
+                <div className="mt-5 grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={commitPass}
+                    className="btn-arcade-red flex items-center justify-center gap-2 rounded-2xl py-3.5 font-display text-[15px] font-extrabold uppercase tracking-wider cursor-pointer shadow-md"
+                  >
+                    <X className="h-5 w-5 stroke-[3]" />
+                    {activeCard.isSeatOnlyCard ? "Skip Seat" : "Pass"}
+                  </button>
 
-                {/* LIVE AI CHAT WITH THIS POLITICIAN */}
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenChat(activeCard, { onDraft: commitDraft, onPass: commitPass })
-                  }
-                  className="btn-arcade-navy col-span-6 flex flex-col items-center justify-center rounded-2xl px-3 py-3 cursor-pointer shadow-md"
-                >
-                  <span className="inline-flex items-center gap-1.5 font-display text-[14px] font-extrabold text-white">
-                    <MessageCircle className="h-4.5 w-4.5 text-[#60A5FA]" />
+                  <button
+                    type="button"
+                    onClick={commitDraft}
+                    className="btn-arcade-blue flex items-center justify-center gap-2 rounded-2xl py-3.5 font-display text-[15px] font-extrabold uppercase tracking-wider cursor-pointer shadow-md"
+                  >
+                    <Star className="h-5 w-5 fill-white text-white" />
                     {activeCard.isSeatOnlyCard
-                      ? "Ask AI About Seat"
-                      : `Chat w/ ${getFirstName(activeCard.candidateName)}`}
-                    <Sparkles className="h-3.5 w-3.5 text-[#FB7185]" />
-                  </span>
-                  <span className="mt-0.5 font-mono-num text-[10px] font-semibold text-[#93C5FD]">
-                    Live AI · Official Record
-                  </span>
-                </button>
+                      ? "Flag Priority"
+                      : `Draft ${getFirstName(activeCard.candidateName)}`}
+                  </button>
+                </div>
 
-                {/* DRAFT */}
-                <button
-                  type="button"
-                  onClick={commitDraft}
-                  className="btn-arcade-blue col-span-3 flex flex-col items-center justify-center rounded-2xl py-3.5 cursor-pointer shadow-md"
-                >
-                  <Star className="h-6 w-6 fill-white text-white" />
-                  <span className="mt-0.5 font-display text-[12px] font-extrabold uppercase tracking-wider">
-                    {activeCard.isSeatOnlyCard ? "Flag" : "Draft"}
-                  </span>
-                </button>
-              </div>
-
-              {/* Micro Keyboard Hint */}
-              <div className="mt-3 text-center font-mono-num text-[11px] font-semibold text-[#6C7F99]">
-                Drag card or press{" "}
-                <kbd className="rounded bg-white border border-[#CBD5E1] px-1.5 py-0.5 text-[#0B1F3A]">
-                  ←
-                </kbd>{" "}
-                Pass ·{" "}
-                <kbd className="rounded bg-white border border-[#CBD5E1] px-1.5 py-0.5 text-[#0B1F3A]">
-                  C
-                </kbd>{" "}
-                AI Chat ·{" "}
-                <kbd className="rounded bg-white border border-[#CBD5E1] px-1.5 py-0.5 text-[#0B1F3A]">
-                  →
-                </kbd>{" "}
-                Draft
+                <div className="mt-2 text-center font-mono-num text-[11px] font-semibold text-[#6C7F99]">
+                  Drag photo card or press{" "}
+                  <kbd className="rounded bg-white border border-[#CBD5E1] px-1.5 py-0.5 text-[#0B1F3A]">
+                    ←
+                  </kbd>{" "}
+                  Pass ·{" "}
+                  <kbd className="rounded bg-white border border-[#CBD5E1] px-1.5 py-0.5 text-[#0B1F3A]">
+                    →
+                  </kbd>{" "}
+                  Draft
+                </div>
               </div>
             </div>
-          )}
-        </div>
+
+            {/* RIGHT COLUMN: LIVE "TALK TO AI [THEM]" CHAT — ALREADY OPEN & READY! */}
+            <div className="lg:col-span-6 flex flex-col">
+              <InlineCandidateChat
+                card={activeCard}
+                streetSummary={location.matchedAddress}
+                className="flex-1 min-h-[480px]"
+              />
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

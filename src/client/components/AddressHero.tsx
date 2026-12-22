@@ -1,13 +1,5 @@
-import { useEffect, useState } from "react";
-import {
-  ArrowRight,
-  CheckCircle2,
-  Loader2,
-  MessageCircle,
-  Sparkles,
-  Star,
-  X,
-} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowRight, CheckCircle2, Loader2, Star, X } from "lucide-react";
 import type {
   DeckCandidateCard,
   HealthStats,
@@ -21,6 +13,8 @@ import {
   formatUsdCompact,
   OFFICE_TYPE_LABEL,
 } from "../lib/api";
+import { CandidateAvatar } from "./CandidateAvatar";
+import { getFirstName, InlineCandidateChat } from "./InlineCandidateChat";
 
 interface AddressHeroProps {
   onLookup: (address: string) => Promise<void>;
@@ -28,7 +22,6 @@ interface AddressHeroProps {
   error: string | null;
   health: HealthStats | null;
   onOpenRadar: () => void;
-  onChatPreviewCard: (card: DeckCandidateCard) => void;
 }
 
 const SAMPLE_STREETS = [
@@ -40,20 +33,12 @@ const SAMPLE_STREETS = [
   { label: "Raleigh, NC", address: "222 W Hargett St, Raleigh, NC 27601" },
 ];
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
 export function AddressHero({
   onLookup,
   loading,
   error,
   health,
   onOpenRadar,
-  onChatPreviewCard,
 }: AddressHeroProps) {
   const [input, setInput] = useState("");
   const [tightRaces, setTightRaces] = useState<RadarRow[]>([]);
@@ -81,7 +66,7 @@ export function AddressHero({
     await onLookup(input.trim());
   }
 
-  function buildPreviewDeckCard(): DeckCandidateCard | null {
+  const previewCard: DeckCandidateCard | null = useMemo(() => {
     if (!specimen) return null;
     return {
       id: `${specimen.officeKey}::${specimen.winnerName}`,
@@ -103,6 +88,11 @@ export function AddressHero({
       candidateName: specimen.winnerName,
       party: specimen.winnerParty || "Representative",
       role: "incumbent",
+      photoUrl: specimen.photoUrl,
+      bioguideId: specimen.bioguideId,
+      topPolicies: specimen.topPolicies || [],
+      policySource: specimen.policySource,
+      bioSnippet: specimen.bioSnippet,
       lastVotes: null,
       totalReceipts: specimen.totalReceipts,
       individualSharePct: specimen.individualSharePct,
@@ -119,19 +109,15 @@ export function AddressHero({
       topDemandTitle: "Hold an open weekly town hall & publish bill priorities",
       recentVotes: [],
     };
-  }
-
-  function handlePreviewAction(action: "draft" | "pass") {
-    setPreviewChoice(action);
-  }
+  }, [specimen]);
 
   return (
     <div className="neo-patriotic-bg">
       <div className="mx-auto max-w-6xl px-4 sm:px-8">
         {/* HERO: Neo-Modern Gamified Red, White & Blue Front Page */}
-        <section className="grid gap-10 pt-10 pb-14 lg:grid-cols-12 lg:items-center lg:gap-12 lg:pt-14 lg:pb-20">
-          {/* Left Column: Simple, Fun, Unmistakable Hook + Street Input */}
-          <div className="lg:col-span-7">
+        <section className="grid gap-10 pt-8 pb-14 lg:grid-cols-12 lg:items-start lg:gap-10 lg:pt-12 lg:pb-18">
+          {/* Left Column: Simple Hook + Street Input */}
+          <div className="lg:col-span-6 lg:pt-4">
             <div className="inline-flex items-center gap-2 rounded-full bg-white border-2 border-[#DCE4F0] px-3.5 py-1.5 shadow-sm">
               <span className="flex h-2 w-2 rounded-full bg-[#E11D48]" />
               <span className="font-mono-num text-[11px] font-bold uppercase tracking-[0.12em] text-[#0B1F3A]">
@@ -139,19 +125,20 @@ export function AddressHero({
               </span>
             </div>
 
-            <h1 className="mt-5 font-display text-[2.5rem] font-extrabold leading-[1.03] tracking-[-0.035em] text-[#0B1F3A] sm:text-[3.35rem] lg:text-[3.75rem]">
+            <h1 className="mt-5 font-display text-[2.45rem] font-extrabold leading-[1.03] tracking-[-0.035em] text-[#0B1F3A] sm:text-[3.2rem] lg:text-[3.55rem]">
               Swipe your ballot.
               <br />
-              <span className="text-[#2563EB]">Grill any politician</span> with AI.
+              <span className="text-[#2563EB]">Talk to AI candidates.</span>
               <br />
               <span className="text-[#E11D48]">Draft</span> your real team.
             </h1>
 
             <p className="mt-5 max-w-xl text-[16px] font-medium leading-[1.6] text-[#475B78] sm:text-[17px]">
-              Stop scrolling outrage. Enter your street to swipe through every real seat from{" "}
-              <strong className="text-[#0B1F3A]">School Board to Congress</strong> — real FEC
-              money, Super PAC ads, voting attendance, and live AI Q&amp;A grounded strictly in
-              public records. Two minutes to build a clean ballot card you can text to friends.
+              Enter your street to swipe through every real seat from{" "}
+              <strong className="text-[#0B1F3A]">School Board to Congress</strong> — see each
+              candidate&apos;s face, the <strong className="text-[#0B1F3A]">3 main policies</strong>{" "}
+              they&apos;re pushing, real FEC &amp; Super PAC money, and talk directly to{" "}
+              <strong className="text-[#0B1F3A]">AI-them</strong> right on the screen.
             </p>
 
             {/* Tactile Street Input */}
@@ -221,11 +208,11 @@ export function AddressHero({
             <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-[12px] font-semibold text-[#6C7F99]">
               <span className="inline-flex items-center gap-1.5">
                 <CheckCircle2 className="h-4 w-4 text-[#2563EB]" />
-                Zero login to swipe &amp; chat
+                Real official portraits &amp; bills
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <CheckCircle2 className="h-4 w-4 text-[#2563EB]" />
-                100% real FEC, Census &amp; Congress records
+                Live AI twin on every card
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <CheckCircle2 className="h-4 w-4 text-[#E11D48]" />
@@ -234,45 +221,113 @@ export function AddressHero({
             </div>
           </div>
 
-          {/* Right Column: LIVE INTERACTIVE TINDER-STYLE PREVIEW CARD */}
-          <div className="lg:col-span-5">
-            <div className="relative mx-auto max-w-[420px]">
-              {/* Stacked Deck Depth Cards Behind */}
-              <div
-                aria-hidden="true"
-                className="absolute inset-x-5 -bottom-4 h-12 rounded-3xl bg-[#DBEAFE] border-2 border-[#BFDBFE] -rotate-2"
-              />
-              <div
-                aria-hidden="true"
-                className="absolute inset-x-3 -bottom-2 h-12 rounded-3xl bg-white border-2 border-[#DCE4F0] rotate-1"
-              />
-
-              {/* Main Interactive Card */}
-              <div className="relative overflow-hidden rounded-3xl bg-white border-2 border-[#0B1F3A] shadow-[0_22px_50px_rgba(11,31,58,0.14)]">
-                {/* Patriotic Card Header Bar */}
-                <div className="bg-[#0B1F3A] px-5 py-3.5 text-white flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="inline-flex items-center rounded-full bg-[#2563EB] px-2.5 py-0.5 font-mono-num text-[10px] font-bold uppercase tracking-wider text-white">
-                      LIVE CARD
-                    </span>
-                    <span className="truncate font-mono-num text-[11px] font-semibold text-[#CBD5E1]">
-                      {specimen ? specimen.jurisdictionName : "U.S. House Seat"}
-                    </span>
-                  </div>
+          {/* Right Column: LIVE PHOTO CARD + 3 POLICIES + ALREADY-OPEN "TALK TO AI THEM" */}
+          <div className="lg:col-span-6 space-y-3.5">
+            {/* Live Photo Specimen Card */}
+            <div className="overflow-hidden rounded-3xl bg-white border-2 border-[#0B1F3A] shadow-[0_20px_48px_rgba(11,31,58,0.14)]">
+              {/* Top Portrait Banner + Identity */}
+              <div className="grid sm:grid-cols-12">
+                <div className="relative h-[200px] sm:h-auto sm:col-span-5">
+                  <CandidateAvatar
+                    name={specimen?.winnerName || "Candidate"}
+                    party={specimen?.winnerParty}
+                    photoUrl={specimen?.photoUrl}
+                    variant="hero"
+                    className="h-full w-full min-h-[205px]"
+                  />
                   {specimen && (
-                    <span className="shrink-0 rounded-full bg-[#E11D48] px-2.5 py-0.5 font-mono-num text-[10px] font-bold text-white">
+                    <span className="absolute top-3 left-3 z-20 rounded-full bg-[#E11D48] px-2.5 py-0.5 font-mono-num text-[10px] font-extrabold text-white shadow-sm">
                       Margin: {formatNum(specimen.marginVotes)}
                     </span>
                   )}
                 </div>
 
-                {/* Preview Choice Stamp Overlay */}
-                {previewChoice && (
-                  <div className="bg-[#EFF6FF] border-b-2 border-[#BFDBFE] px-5 py-2.5 flex items-center justify-between gap-2">
-                    <span className="text-[12px] font-extrabold text-[#1D4ED8]">
+                <div className="sm:col-span-7 p-4 flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-[#FFF1F2] border border-[#FECDD3] px-2.5 py-0.5 font-mono-num text-[10px] font-extrabold uppercase text-[#BE123C]">
+                        {specimen?.winnerParty || "Official"} · {specimen?.state || "US"}
+                      </span>
+                      <span className="font-mono-num text-[10px] font-bold text-[#6C7F99] truncate">
+                        {specimen ? specimen.jurisdictionName : "U.S. House"}
+                      </span>
+                    </div>
+
+                    <h2 className="mt-1.5 font-display text-[21px] font-extrabold leading-tight text-[#0B1F3A]">
+                      {specimen ? specimen.winnerName : "Loading live record…"}
+                    </h2>
+
+                    {/* 3 MAIN POLICIES & CAUSES */}
+                    <div className="mt-2.5">
+                      <div className="font-mono-num text-[9px] font-extrabold uppercase tracking-wider text-[#6C7F99]">
+                        ★ 3 Main Policies &amp; Causes
+                      </div>
+                      <ul className="mt-1.5 space-y-1">
+                        {specimen?.topPolicies && specimen.topPolicies.length > 0 ? (
+                          specimen.topPolicies.slice(0, 3).map((p, idx) => (
+                            <li
+                              key={idx}
+                              className="flex items-start gap-1.5 text-[12px] font-bold text-[#0B1F3A] leading-snug"
+                            >
+                              <span
+                                className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full font-mono-num text-[9px] font-extrabold text-white ${
+                                  idx === 0
+                                    ? "bg-[#2563EB]"
+                                    : idx === 1
+                                      ? "bg-[#0B1F3A]"
+                                      : "bg-[#E11D48]"
+                                }`}
+                              >
+                                {idx + 1}
+                              </span>
+                              <span>{p}</span>
+                            </li>
+                          ))
+                        ) : (
+                          <li className="text-[12px] text-[#6C7F99]">Loading official priorities…</li>
+                        )}
+                      </ul>
+                    </div>
+                  </div>
+
+                  {/* Compact Real Money & Attendance Strip */}
+                  <div className="mt-3 grid grid-cols-3 gap-1.5 border-t border-[#E8EEF6] pt-2.5 text-center">
+                    <div className="rounded-lg bg-[#F4F7FB] py-1 px-1.5">
+                      <div className="font-mono-num text-[8px] font-bold uppercase text-[#6C7F99]">
+                        Raised
+                      </div>
+                      <div className="font-mono-num text-[12px] font-extrabold text-[#0B1F3A]">
+                        {specimen ? formatUsdCompact(specimen.totalReceipts) : "—"}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[#FFF1F2] py-1 px-1.5">
+                      <div className="font-mono-num text-[8px] font-bold uppercase text-[#BE123C]">
+                        PAC Ads
+                      </div>
+                      <div className="font-mono-num text-[12px] font-extrabold text-[#E11D48]">
+                        {specimen ? formatUsdCompact(specimen.pacTotalSpend) : "—"}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[#EFF6FF] py-1 px-1.5">
+                      <div className="font-mono-num text-[8px] font-bold uppercase text-[#1D4ED8]">
+                        Showed Up
+                      </div>
+                      <div className="font-mono-num text-[12px] font-extrabold text-[#1E40AF]">
+                        {specimen?.attendancePct != null ? `${specimen.attendancePct}%` : "—"}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Preview Action Footer */}
+              <div className="border-t-2 border-[#DCE4F0] bg-[#F8FAFC] px-4 py-2.5 flex items-center justify-between gap-2">
+                {previewChoice ? (
+                  <div className="flex w-full items-center justify-between gap-2 text-[12px] font-extrabold text-[#1D4ED8]">
+                    <span>
                       {previewChoice === "draft"
-                        ? "★ Drafted in preview! Enter your street to swipe your real ballot."
-                        : "✕ Passed! Enter your street to swipe every seat on your block."}
+                        ? `★ Drafted ${specimen ? getFirstName(specimen.winnerName) : ""} in preview!`
+                        : "✕ Passed! Swipe your own street's real seats →"}
                     </span>
                     <button
                       type="button"
@@ -282,142 +337,36 @@ export function AddressHero({
                         setInput(sample.address);
                         void onLookup(sample.address);
                       }}
-                      className="shrink-0 rounded-full bg-[#0B1F3A] px-3 py-1 text-[11px] font-bold text-white hover:bg-[#2563EB] cursor-pointer"
+                      className="rounded-full bg-[#0B1F3A] px-3 py-1 text-[11px] font-bold text-white hover:bg-[#2563EB] cursor-pointer shrink-0"
                     >
                       Try Seattle →
                     </button>
                   </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewChoice("pass")}
+                      className="btn-arcade-red flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-[12px] font-extrabold uppercase tracking-wider cursor-pointer"
+                    >
+                      <X className="h-4 w-4 stroke-[3]" />
+                      Pass
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewChoice("draft")}
+                      className="btn-arcade-blue flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-[12px] font-extrabold uppercase tracking-wider cursor-pointer"
+                    >
+                      <Star className="h-4 w-4 fill-white text-white" />
+                      Draft {specimen ? getFirstName(specimen.winnerName) : ""}
+                    </button>
+                  </>
                 )}
-
-                <div className="p-5">
-                  {/* Politician Identity Header */}
-                  <div className="flex items-center gap-3.5">
-                    <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#0B1F3A] to-[#2563EB] font-display text-[20px] font-extrabold text-white shadow-md">
-                      {specimen ? getInitials(specimen.winnerName) : "US"}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-md bg-[#F1F5F9] px-2 py-0.5 font-mono-num text-[10px] font-bold uppercase text-[#475B78]">
-                          {specimen?.winnerParty || "Official Record"}
-                        </span>
-                        <span className="font-mono-num text-[10px] font-bold uppercase text-[#2563EB]">
-                          {specimen ? `${specimen.electionYear} Winner` : "FEC Verified"}
-                        </span>
-                      </div>
-                      <h2 className="mt-1 truncate font-display text-[22px] font-extrabold leading-tight text-[#0B1F3A]">
-                        {specimen ? specimen.winnerName : "Real Candidate Deck"}
-                      </h2>
-                      {specimen?.runnerUpName && (
-                        <p className="text-[12px] font-medium text-[#6C7F99] truncate">
-                          Beat {specimen.runnerUpName} by{" "}
-                          <strong className="text-[#E11D48]">
-                            {formatNum(specimen.marginVotes)} votes
-                          </strong>
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* 4 Crisp Visual Stat Tiles */}
-                  <div className="mt-4 grid grid-cols-2 gap-2.5">
-                    <div className="rounded-2xl bg-[#F4F7FB] border border-[#DCE4F0] p-3">
-                      <div className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#6C7F99]">
-                        Money Raised
-                      </div>
-                      <div className="mt-0.5 font-mono-num text-[19px] font-extrabold text-[#0B1F3A]">
-                        {specimen ? formatUsdCompact(specimen.totalReceipts) : "—"}
-                      </div>
-                      <div className="text-[11px] font-semibold text-[#475B78]">
-                        {specimen?.individualSharePct != null
-                          ? `${specimen.individualSharePct}% individual donors`
-                          : "2026 FEC filing"}
-                      </div>
-                    </div>
-
-                    <div className="rounded-2xl bg-[#FFF1F2] border border-[#FECDD3] p-3">
-                      <div className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#BE123C]">
-                        Outside PAC Ads
-                      </div>
-                      <div className="mt-0.5 font-mono-num text-[19px] font-extrabold text-[#E11D48]">
-                        {specimen ? formatUsdCompact(specimen.pacTotalSpend) : "—"}
-                      </div>
-                      <div className="text-[11px] font-semibold text-[#9F1239]">
-                        Super PAC spend
-                      </div>
-                    </div>
-
-                    <div className="rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE] p-3">
-                      <div className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#1D4ED8]">
-                        Showed Up
-                      </div>
-                      <div className="mt-0.5 font-mono-num text-[19px] font-extrabold text-[#1E40AF]">
-                        {specimen?.attendancePct != null ? `${specimen.attendancePct}%` : "Recorded"}
-                      </div>
-                      <div className="text-[11px] font-semibold text-[#1D4ED8]">
-                        {specimen?.votesCast != null
-                          ? `${formatNum(specimen.votesCast)} / ${formatNum(specimen.totalVotesRecorded)} votes`
-                          : "119th Congress"}
-                      </div>
-                    </div>
-
-                    <div className="rounded-2xl bg-[#F4F7FB] border border-[#DCE4F0] p-3">
-                      <div className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#6C7F99]">
-                        Town Hall &amp; Work
-                      </div>
-                      <div className="mt-0.5 font-mono-num text-[17px] font-extrabold text-[#0B1F3A]">
-                        {specimen?.weeklyTownHallPledged ? "✓ Weekly" : "0 Logged"}
-                      </div>
-                      <div className="text-[11px] font-semibold text-[#475B78]">
-                        {specimen?.weeklyTownHallPledged
-                          ? "Open town hall pledged"
-                          : "No weekly pledge yet"}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Interactive Tinder Action Bar */}
-                  <div className="mt-5 grid grid-cols-12 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => handlePreviewAction("pass")}
-                      className="btn-arcade-red col-span-3 flex flex-col items-center justify-center rounded-2xl py-2.5 cursor-pointer"
-                      aria-label="Pass preview candidate"
-                    >
-                      <X className="h-5 w-5 stroke-[3]" />
-                      <span className="mt-0.5 text-[10px] font-extrabold uppercase tracking-wider">
-                        Pass
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={!specimen}
-                      onClick={() => {
-                        const previewCard = buildPreviewDeckCard();
-                        if (previewCard) onChatPreviewCard(previewCard);
-                      }}
-                      className="btn-arcade-navy col-span-6 flex items-center justify-center gap-2 rounded-2xl px-3 py-2.5 text-[13px] font-extrabold cursor-pointer disabled:opacity-50"
-                    >
-                      <MessageCircle className="h-4.5 w-4.5 text-[#60A5FA]" />
-                      <span>Ask AI Now</span>
-                      <Sparkles className="h-3.5 w-3.5 text-[#FB7185]" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handlePreviewAction("draft")}
-                      className="btn-arcade-blue col-span-3 flex flex-col items-center justify-center rounded-2xl py-2.5 cursor-pointer"
-                      aria-label="Draft preview candidate"
-                    >
-                      <Star className="h-5 w-5 fill-white text-white" />
-                      <span className="mt-0.5 text-[10px] font-extrabold uppercase tracking-wider">
-                        Draft
-                      </span>
-                    </button>
-                  </div>
-                </div>
               </div>
             </div>
+
+            {/* LIVE "TALK TO AI [THEM]" ALREADY OPEN RIGHT ON THE FRONT PAGE! */}
+            {previewCard && <InlineCandidateChat card={previewCard} compact />}
           </div>
         </section>
 
@@ -429,11 +378,11 @@ export function AddressHero({
                 01
               </div>
               <h2 className="mt-4 font-display text-[20px] font-extrabold text-[#0B1F3A]">
-                Swipe every seat in 2 minutes
+                See their face &amp; 3 real priorities
               </h2>
               <p className="mt-2 text-[14px] leading-relaxed text-[#475B78]">
-                School board, city, state house, Congress. One crisp card at a time with real money
-                totals, outside PAC ad spend, and how few votes decided the last race.
+                Every card cuts straight to what matters: their official photo, the 3 main policies
+                or causes they actually push, FEC fundraising, outside PAC ads, and swing margin.
               </p>
             </div>
 
@@ -442,12 +391,11 @@ export function AddressHero({
                 02
               </div>
               <h2 className="mt-4 font-display text-[20px] font-extrabold text-[#0B1F3A]">
-                Chat live with any politician&apos;s record
+                Talk directly to AI-them
               </h2>
               <p className="mt-2 text-[14px] leading-relaxed text-[#475B78]">
-                Tap <strong className="text-[#0B1F3A]">AI Chat</strong> on any card to grill them on
-                their real votes, donors, local budget, or why they haven&apos;t pledged a weekly
-                open town hall yet. Zero made-up facts.
+                The chat is already open right beside every candidate. Grill AI-them on their
+                donors, recent votes, or why they haven&apos;t committed to a weekly open town hall.
               </p>
             </div>
 
@@ -456,12 +404,11 @@ export function AddressHero({
                 03
               </div>
               <h2 className="mt-4 font-display text-[20px] font-extrabold text-[#0B1F3A]">
-                Text your ballot when friends ask
+                Swipe your ballot &amp; text friends
               </h2>
               <p className="mt-2 text-[14px] leading-relaxed text-[#475B78]">
-                Draft candidates who are doing the work <em>now</em> — or hold out on seats until
-                someone earns your block&apos;s swing margin — and share one clean card with your
-                real group chat.
+                Draft candidates doing real work <em>now</em> — or hold out until someone earns your
+                block&apos;s swing votes — then share one clean ballot lineup in your group chat.
               </p>
             </div>
           </div>

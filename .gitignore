@@ -4,5 +4,6 @@ dist/
 .dev.vars
 seed/*.sql
 seed_finance/*.sql
+scripts/seed-*.sql
 *.log
 .DS_Store

@@ -152,6 +152,11 @@ export interface DeckCandidateCard {
   candidateName: string;
   party: string;
   role: CandidateLedgerRow["role"] | "open_seat";
+  photoUrl: string | null;
+  bioguideId: string | null;
+  topPolicies: string[];
+  policySource: string | null;
+  bioSnippet: string | null;
   lastVotes: number | null;
   totalReceipts: number | null;
   individualSharePct: number | null;
@@ -340,6 +345,11 @@ export interface ScoutingSpecimen {
   winnerName: string;
   winnerParty: string | null;
   runnerUpName: string | null;
+  photoUrl: string | null;
+  bioguideId: string | null;
+  topPolicies: string[];
+  policySource: string | null;
+  bioSnippet: string | null;
   totalReceipts: number;
   individualSharePct: number | null;
   pacTotalSpend: number;

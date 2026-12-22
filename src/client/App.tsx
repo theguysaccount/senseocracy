@@ -226,6 +226,33 @@ export function App() {
     void persistPickForOffice(office, "HOLDING_OUT", null);
   }
 
+  const handleCardEnriched = useCallback(
+    (
+      cardId: string,
+      patch: {
+        photoUrl: string | null;
+        topPolicies: string[];
+        policySource: string | null;
+        bioSnippet: string | null;
+      }
+    ) => {
+      setDeckCards((prev) =>
+        prev.map((c) =>
+          c.id === cardId
+            ? {
+                ...c,
+                photoUrl: c.photoUrl || patch.photoUrl,
+                topPolicies: patch.topPolicies.length > 0 ? patch.topPolicies : c.topPolicies,
+                policySource: patch.policySource || c.policySource,
+                bioSnippet: patch.bioSnippet || c.bioSnippet,
+              }
+            : c
+        )
+      );
+    },
+    []
+  );
+
   function handleUpdatePickReason(officeKey: string, reason: string) {
     setDraftPicks((prev) => {
       const existing = prev[officeKey];
@@ -310,11 +337,10 @@ export function App() {
               setActiveView("radar");
               window.scrollTo({ top: 0, behavior: "smooth" });
             }}
-            onChatPreviewCard={(card) => setChatState({ card })}
           />
         )}
 
-        {/* ACT II-A: TINDER FOR POLITICIANS SWIPE DECK (Default after address lookup!) */}
+        {/* ACT II-A: TINDER FOR POLITICIANS PHOTO SWIPE DECK + ALWAYS-OPEN AI-THEM CHAT */}
         {activeView === "power-map" &&
           powerMap &&
           !selectedOffice &&
@@ -326,12 +352,9 @@ export function App() {
               deckLoading={deckLoading}
               draftPicks={draftPicks}
               streakCount={streakCount}
-              chatOpen={Boolean(chatState)}
+              onCardEnriched={handleCardEnriched}
               onDraftCard={handleDraftFromDeck}
               onHoldOutSeat={handleHoldOutFromDeck}
-              onOpenChat={(card, actions) =>
-                setChatState({ card, onDraft: actions.onDraft, onPass: actions.onPass })
-              }
               onOpenDossier={handleSelectOffice}
               onSwitchToList={() => {
                 setStreetMode("list");

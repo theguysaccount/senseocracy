@@ -18,6 +18,8 @@ import type {
   VoterLinks,
 } from "../../shared/types";
 import { formatNum, OFFICE_TYPE_LABEL, TIER_META } from "../lib/api";
+import { CandidateAvatar } from "./CandidateAvatar";
+import { getFirstName } from "./InlineCandidateChat";
 
 interface BallotCompleteViewProps {
   location: GeocodedLocation;
@@ -192,36 +194,47 @@ export function BallotCompleteView({
                         key={office.officeKey}
                         className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-white border-2 border-[#DCE4F0] p-4 shadow-2xs transition hover:border-[#2563EB]/50"
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-md bg-[#F1F5F9] px-2 py-0.5 font-mono-num text-[10px] font-bold uppercase text-[#475B78]">
-                              {OFFICE_TYPE_LABEL[office.officeType]}
-                            </span>
-                            {office.marginVotes !== null && (
-                              <span className="font-mono-num text-[11px] font-bold text-[#E11D48]">
-                                Swing: {formatNum(office.marginVotes)} votes
+                        <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                          {chatCard && (
+                            <CandidateAvatar
+                              name={chatCard.candidateName}
+                              party={chatCard.party}
+                              photoUrl={chatCard.photoUrl}
+                              isSeatOnly={chatCard.isSeatOnlyCard}
+                              className="h-12 w-12"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-md bg-[#F1F5F9] px-2 py-0.5 font-mono-num text-[10px] font-bold uppercase text-[#475B78]">
+                                {OFFICE_TYPE_LABEL[office.officeType]}
                               </span>
-                            )}
-                          </div>
-                          <div className="mt-1 font-display text-[17px] font-extrabold text-[#0B1F3A]">
-                            {office.jurisdictionName}
-                          </div>
+                              {office.marginVotes !== null && (
+                                <span className="font-mono-num text-[11px] font-bold text-[#E11D48]">
+                                  Swing: {formatNum(office.marginVotes)} votes
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-1 font-display text-[17px] font-extrabold text-[#0B1F3A] truncate">
+                              {office.jurisdictionName}
+                            </div>
 
-                          <div className="mt-1.5">
-                            {isDrafted && pick ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] px-3 py-0.5 font-mono-num text-[12px] font-extrabold text-[#1D4ED8]">
-                                <Check className="h-3.5 w-3.5 stroke-[3]" />
-                                Drafted: {pick.candidateName}
-                              </span>
-                            ) : isHolding ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF1F2] border border-[#FECDD3] px-3 py-0.5 font-mono-num text-[12px] font-extrabold text-[#BE123C]">
-                                ● Holding Out for Proof of Work
-                              </span>
-                            ) : (
-                              <span className="font-mono-num text-[12px] font-semibold text-[#6C7F99]">
-                                Not swiped yet
-                              </span>
-                            )}
+                            <div className="mt-1.5">
+                              {isDrafted && pick ? (
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] px-3 py-0.5 font-mono-num text-[12px] font-extrabold text-[#1D4ED8]">
+                                  <Check className="h-3.5 w-3.5 stroke-[3]" />
+                                  Drafted: {pick.candidateName}
+                                </span>
+                              ) : isHolding ? (
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF1F2] border border-[#FECDD3] px-3 py-0.5 font-mono-num text-[12px] font-extrabold text-[#BE123C]">
+                                  ● Holding Out for Proof of Work
+                                </span>
+                              ) : (
+                                <span className="font-mono-num text-[12px] font-semibold text-[#6C7F99]">
+                                  Not swiped yet
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
 
@@ -233,7 +246,9 @@ export function BallotCompleteView({
                               className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1F3A] px-3.5 py-2 text-[12px] font-bold text-white hover:bg-[#2563EB] cursor-pointer"
                             >
                               <MessageCircle className="h-3.5 w-3.5" />
-                              AI Chat
+                              {chatCard.isSeatOnlyCard
+                                ? "Ask AI Guide"
+                                : `AI ${getFirstName(chatCard.candidateName)}`}
                             </button>
                           )}
                           <button

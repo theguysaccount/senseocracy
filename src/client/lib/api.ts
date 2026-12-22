@@ -102,6 +102,18 @@ export function fetchSwipeDeck(
   });
 }
 
+export function enrichCandidateCard(card: DeckCandidateCard): Promise<{
+  photoUrl: string | null;
+  topPolicies: string[];
+  policySource: string | null;
+  bioSnippet: string | null;
+}> {
+  return apiFetch("/api/enrich-card", {
+    method: "POST",
+    body: JSON.stringify({ card }),
+  });
+}
+
 export function chatWithPolitician(payload: {
   card: DeckCandidateCard;
   messages: ChatMessage[];

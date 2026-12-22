@@ -398,6 +398,326 @@ interface AttendanceRow {
   attendance_pct: number;
 }
 
+interface PortraitRow {
+  name_norm: string;
+  state: string;
+  bioguide_id: string | null;
+  photo_url: string;
+  source: string;
+}
+
+interface EnrichmentCacheRow {
+  cache_key: string;
+  candidate_name: string;
+  photo_url: string | null;
+  bio_snippet: string | null;
+  policies_json: string;
+  source_label: string;
+}
+
+interface SponsoredBillRow {
+  bioguide_id: string;
+  bill_id: string;
+  title: string;
+  policy_area: string | null;
+  role: string;
+  introduced: string | null;
+}
+
+function extractAiText(res: unknown): string | null {
+  if (!res || typeof res !== "object") return null;
+  const obj = res as Record<string, unknown>;
+  if (typeof obj.response === "string" && obj.response.trim()) return obj.response.trim();
+  const choices = obj.choices as Array<{ message?: { content?: string } }> | undefined;
+  if (choices?.[0]?.message?.content?.trim()) return choices[0].message.content.trim();
+  return null;
+}
+
+function makeEnrichCacheKey(state: string, name: string, officeType?: string): string {
+  const scope = officeType === "president" ? "US" : (state || "US").toUpperCase();
+  return `${scope}::${normName(name)}`;
+}
+
+async function fetchWikipediaSummary(
+  candidateName: string,
+  contextHint: string
+): Promise<{ photoUrl: string | null; extract: string | null; title: string | null }> {
+  const headers = {
+    "User-Agent": "SenseocracyCivicApp/1.0 (https://senseocracy.cuelayer.workers.dev)",
+    Accept: "application/json",
+  };
+
+  const fetchFullArticleExtract = async (pageTitle: string): Promise<string | null> => {
+    try {
+      const extUrl = `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=${encodeURIComponent(
+        pageTitle
+      )}&format=json&redirects=1`;
+      const r = await fetch(extUrl, { headers });
+      if (!r.ok) return null;
+      const j = (await r.json()) as {
+        query?: { pages?: Record<string, { extract?: string }> };
+      };
+      const pages = j.query?.pages || {};
+      const firstPage = Object.values(pages)[0];
+      const full = firstPage?.extract?.trim() || "";
+      if (!full) return null;
+      if (full.length <= 5200) return full;
+
+      // Prioritize intro + policy / political positions / legislative / tenure sections over early life!
+      const sections = full.split(/\n(?= ==|== )/);
+      const intro = sections[0]?.slice(0, 1100) || full.slice(0, 1100);
+      const priorityRe =
+        /==\s*([^=\n]*(political position|policy|policies|platform|issues|legislat|governor|attorney general|senate|house|mayor|council|activis|campaign|tenure|views|advocacy)[^=\n]*)\s*==/i;
+      const scored = sections
+        .slice(1)
+        .filter((s) => !/==\s*(early life|personal life|education|electoral history|references|external links|see also|chess)/i.test(s))
+        .sort((a, b) => (priorityRe.test(b) ? 1 : 0) - (priorityRe.test(a) ? 1 : 0));
+
+      let assembled = intro;
+      for (const sec of scored) {
+        if (assembled.length >= 5800) break;
+        assembled += "\n\n" + sec.slice(0, 1800);
+      }
+      return assembled.slice(0, 6000);
+    } catch {
+      return null;
+    }
+  };
+
+  const tryTitle = async (
+    rawTitle: string
+  ): Promise<{ photoUrl: string | null; extract: string | null; title: string | null } | null> => {
+    try {
+      const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
+        rawTitle.replace(/\s+/g, "_")
+      )}`;
+      const res = await fetch(url, { headers });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        type?: string;
+        title?: string;
+        extract?: string;
+        description?: string;
+        thumbnail?: { source?: string };
+      };
+      if (data.type === "disambiguation" || !data.extract) return null;
+      const desc = `${data.description || ""} ${data.extract}`.toLowerCase();
+      const politicalSignal =
+        /\b(politician|representative|senator|governor|mayor|council|legislat|congress|president|vice president|attorney general|commissioner|assembly|delegate|republican|democrat|independent|activist|candidate|lawmaker|official|secretary)\b/.test(
+          desc
+        );
+      if (!politicalSignal) return null;
+      const thumb = data.thumbnail?.source
+        ? data.thumbnail.source.replace(/\/\d+px-/, "/500px-")
+        : null;
+      const resolvedTitle = data.title || rawTitle;
+      const fullExtract = await fetchFullArticleExtract(resolvedTitle);
+      return {
+        photoUrl: thumb,
+        extract: (fullExtract || data.extract).slice(0, 5200),
+        title: resolvedTitle,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const direct = await tryTitle(candidateName);
+  if (direct) return direct;
+
+  // Try "(politician)" disambiguation directly before search
+  const directPol = await tryTitle(`${candidateName} (politician)`);
+  if (directPol) return directPol;
+
+  // Fallback: fast Wikipedia search with office/state hint
+  try {
+    const q = `${candidateName} ${contextHint} politician`;
+    const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+      q
+    )}&format=json&srlimit=3`;
+    const sRes = await fetch(searchUrl, { headers });
+    if (sRes.ok) {
+      const sData = (await sRes.json()) as {
+        query?: { search?: Array<{ title?: string }> };
+      };
+      const last = lastNameToken(candidateName);
+      for (const hit of sData.query?.search || []) {
+        if (hit.title && (!last || normName(hit.title).includes(last))) {
+          const found = await tryTitle(hit.title);
+          if (found) return found;
+        }
+      }
+    }
+  } catch {
+    // ignore network failure
+  }
+
+  return { photoUrl: null, extract: null, title: null };
+}
+
+async function enrichCandidatePublicRecord(
+  db: D1Database,
+  ai: Ai,
+  params: {
+    candidateName: string;
+    state: string;
+    officeType: OfficeType;
+    officeLabel: string;
+    party: string;
+    existingPhotoUrl?: string | null;
+    bioguideId?: string | null;
+    recentVotes?: { billCode: string | null; title: string; vote: string; voteDate: string }[];
+  }
+): Promise<{
+  photoUrl: string | null;
+  topPolicies: string[];
+  policySource: string | null;
+  bioSnippet: string | null;
+}> {
+  const cacheKey = makeEnrichCacheKey(params.state, params.candidateName, params.officeType);
+
+  const cached = await db
+    .prepare(`SELECT * FROM candidate_public_enrichment WHERE cache_key = ? LIMIT 1`)
+    .bind(cacheKey)
+    .first<EnrichmentCacheRow>();
+
+  if (cached) {
+    let parsed: string[] = [];
+    try {
+      parsed = JSON.parse(cached.policies_json) as string[];
+    } catch {
+      parsed = [];
+    }
+    return {
+      photoUrl: params.existingPhotoUrl || cached.photo_url || null,
+      topPolicies: parsed,
+      policySource: parsed.length > 0 ? cached.source_label : null,
+      bioSnippet: cached.bio_snippet || null,
+    };
+  }
+
+  // Pull real sponsored bills if bioguideId is available
+  let bills: SponsoredBillRow[] = [];
+  if (params.bioguideId) {
+    const bRes = await db
+      .prepare(
+        `SELECT bioguide_id, bill_id, title, policy_area, role, introduced
+         FROM civic_sponsored_bills WHERE bioguide_id = ?
+         ORDER BY CASE WHEN role = 'sponsor' THEN 0 ELSE 1 END, introduced DESC LIMIT 8`
+      )
+      .bind(params.bioguideId)
+      .all<SponsoredBillRow>();
+    bills = bRes.results || [];
+  }
+
+  // Fetch Wikipedia official bio + fallback portrait
+  const wiki = await fetchWikipediaSummary(
+    params.candidateName,
+    `${params.state} ${params.officeLabel}`
+  );
+
+  const resolvedPhoto = params.existingPhotoUrl || wiki.photoUrl || null;
+  const bioSnippet = wiki.extract ? wiki.extract.slice(0, 420) : null;
+
+  let topPolicies: string[] = [];
+  let sourceLabel = "Public Record & Official Legislation";
+
+  const evidenceBlocks: string[] = [];
+  if (wiki.extract) {
+    evidenceBlocks.push(`PUBLIC BIOGRAPHY SUMMARY:\n${wiki.extract}`);
+  }
+  if (bills.length > 0) {
+    evidenceBlocks.push(
+      `119TH CONGRESS SPONSORED/COSPONSORED BILLS:\n` +
+        bills
+          .map((b) => `- [${b.role}] ${b.title}${b.policy_area ? ` (${b.policy_area})` : ""}`)
+          .join("\n")
+    );
+  }
+  if (params.recentVotes && params.recentVotes.length > 0) {
+    evidenceBlocks.push(
+      `RECENT ROLL-CALL VOTES:\n` +
+        params.recentVotes.map((v) => `- Voted ${v.vote} on ${v.title}`).join("\n")
+    );
+  }
+
+  if (evidenceBlocks.length > 0) {
+    try {
+      const prompt = `Extract the 3 clearest, most specific REAL policy goals, laws they want to pass, or public causes championed by ${params.candidateName} (${params.party}, ${params.officeLabel}), based ONLY on the verified biography and legislative record below.
+Rules:
+- Return ONLY a valid JSON array of 3 short strings, e.g. ["Expand affordable housing & transit", "Lower prescription drug & healthcare costs", "Consumer protection & antitrust enforcement"].
+- NEVER output job titles, biographies, or offices held (NEVER write "Serving as Governor", "Former Attorney General", "Member of Congress", "Former Council Member"). Output ONLY actual policies, bills, reforms, or causes they fight for!
+- Each string must be 4 to 10 words, concrete, plain English, and directly supported by the text below.
+- If the text below does not mention ANY actual policy causes or bills (only a job title), return [].
+
+${evidenceBlocks.join("\n\n")}`;
+
+      const out = await ai.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
+        messages: [
+          {
+            role: "system",
+            content:
+              "You extract concrete political policy goals and causes strictly from supplied public records. Never output job titles or biographies. Output ONLY a raw JSON array of up to 3 concise strings, with no markdown fences or extra text.",
+          },
+          { role: "user", content: prompt },
+        ],
+        max_tokens: 180,
+        temperature: 0.15,
+      });
+
+      const raw = extractAiText(out);
+      if (raw) {
+        const match = raw.match(/\[[\s\S]*\]/);
+        if (match) {
+          const arr = JSON.parse(match[0]) as unknown[];
+          topPolicies = arr
+            .filter((x): x is string => typeof x === "string" && x.trim().length > 3)
+            .map((x) => x.trim().replace(/^["']|["']$/g, "").slice(0, 90))
+            .slice(0, 3);
+        }
+      }
+      sourceLabel =
+        bills.length > 0 && wiki.extract
+          ? "119th Congress Bills & Public Bio"
+          : bills.length > 0
+            ? "119th Congress Sponsored Bills"
+            : "Verified Public Biography";
+    } catch (err) {
+      console.error(JSON.stringify({ event: "enrich_ai_error", error: String(err) }));
+    }
+  }
+
+  // Fallback directly to real sponsored bill titles if AI JSON parsing skipped
+  if (topPolicies.length === 0 && bills.length > 0) {
+    topPolicies = bills.slice(0, 3).map((b) => b.title.slice(0, 82));
+    sourceLabel = "119th Congress Sponsored Bills";
+  }
+
+  await db
+    .prepare(
+      `INSERT OR REPLACE INTO candidate_public_enrichment
+       (cache_key, candidate_name, photo_url, bio_snippet, policies_json, source_label, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`
+    )
+    .bind(
+      cacheKey,
+      params.candidateName,
+      resolvedPhoto,
+      bioSnippet,
+      JSON.stringify(topPolicies),
+      sourceLabel
+    )
+    .run()
+    .catch(() => {});
+
+  return {
+    photoUrl: resolvedPhoto,
+    topPolicies,
+    policySource: topPolicies.length > 0 ? sourceLabel : null,
+    bioSnippet,
+  };
+}
+
 const app = new Hono<{ Bindings: WorkerEnv }>();
 
 app.use("/api/*", async (c, next) => {
@@ -540,6 +860,30 @@ app.get("/api/specimen", async (c) => {
       ? Math.round((row.individual_contributions / row.total_receipts) * 100)
       : null;
 
+  const bioguideId = matchedAtt?.bioguide_id ?? null;
+  const portraitRow = await db
+    .prepare(
+      `SELECT photo_url, bioguide_id FROM civic_portraits
+       WHERE (name_norm = ? AND state = ?) OR (bioguide_id = ? AND ? IS NOT NULL)
+       LIMIT 1`
+    )
+    .bind(normName(row.winner_name), row.state, bioguideId, bioguideId)
+    .first<{ photo_url: string; bioguide_id: string | null }>();
+
+  const existingPhoto =
+    portraitRow?.photo_url ||
+    (bioguideId ? `https://unitedstates.github.io/images/congress/450x550/${bioguideId}.jpg` : null);
+
+  const enriched = await enrichCandidatePublicRecord(db, c.env.AI, {
+    candidateName: row.winner_name,
+    state: row.state,
+    officeType: "us_house",
+    officeLabel: `${row.jurisdiction_name} — U.S. House`,
+    party: row.winner_party || "Representative",
+    existingPhotoUrl: existingPhoto,
+    bioguideId: portraitRow?.bioguide_id || bioguideId,
+  });
+
   const specimen: ScoutingSpecimen = {
     officeKey: row.office_key,
     jurisdictionName: row.jurisdiction_name,
@@ -549,6 +893,11 @@ app.get("/api/specimen", async (c) => {
     winnerName: row.winner_name,
     winnerParty: row.winner_party,
     runnerUpName: row.runner_up_name,
+    photoUrl: enriched.photoUrl,
+    bioguideId: portraitRow?.bioguide_id || bioguideId,
+    topPolicies: enriched.topPolicies,
+    policySource: enriched.policySource,
+    bioSnippet: enriched.bioSnippet,
     totalReceipts: row.total_receipts,
     individualSharePct: indPct,
     pacTotalSpend: Math.round((row.pac_support_spend || 0) + (row.pac_oppose_spend || 0)),
@@ -2551,6 +2900,8 @@ app.post("/api/deck", async (c) => {
     houseVotesRes,
     senateVotesRes,
     congMembersRes,
+    portraitsRes,
+    enrichCacheRes,
   ] = await Promise.all([
     db
       .prepare(`SELECT office_key, candidates_json FROM civic_contests WHERE office_key IN (${placeholders})`)
@@ -2572,6 +2923,7 @@ app.post("/api/deck", async (c) => {
         candidate_name: string;
         candidate_name_norm: string;
         party: string | null;
+        policy_will_pass: string | null;
         weekly_town_hall_pledged: number;
       }>(),
     db
@@ -2609,7 +2961,48 @@ app.post("/api/deck", async (c) => {
       .prepare(`SELECT bioguide_id, name, chamber FROM civic_congress_members WHERE state = ?`)
       .bind(state)
       .all<{ bioguide_id: string; name: string; chamber: string }>(),
+    db
+      .prepare(`SELECT name_norm, state, bioguide_id, photo_url, source FROM civic_portraits WHERE state = ? OR state = ''`)
+      .bind(state)
+      .all<PortraitRow>(),
+    db
+      .prepare(`SELECT * FROM candidate_public_enrichment WHERE cache_key LIKE ? OR cache_key LIKE 'US::%'`)
+      .bind(`${state}::%`)
+      .all<EnrichmentCacheRow>(),
   ]);
+
+  const portraitList = portraitsRes.results || [];
+  const enrichMap = new Map<string, EnrichmentCacheRow>();
+  for (const er of enrichCacheRes.results || []) {
+    enrichMap.set(er.cache_key, er);
+  }
+
+  const findPortrait = (
+    name: string,
+    bioguideId?: string | null
+  ): { photoUrl: string | null; bioguideId: string | null } => {
+    const n = normName(name);
+    const last = lastNameToken(name);
+    if (bioguideId) {
+      const byBio = portraitList.find((p) => p.bioguide_id === bioguideId);
+      return {
+        photoUrl: byBio?.photo_url || `https://unitedstates.github.io/images/congress/450x550/${bioguideId}.jpg`,
+        bioguideId,
+      };
+    }
+    const exact = portraitList.find((p) => p.name_norm === n);
+    if (exact) return { photoUrl: exact.photo_url, bioguideId: exact.bioguide_id };
+    if (last.length >= 4) {
+      const firstToken = n.split(" ")[0] || "";
+      const fuzzy = portraitList.find(
+        (p) =>
+          p.name_norm.includes(last) &&
+          (firstToken.length < 2 || p.name_norm.startsWith(firstToken.slice(0, 3)))
+      );
+      if (fuzzy) return { photoUrl: fuzzy.photo_url, bioguideId: fuzzy.bioguide_id };
+    }
+    return { photoUrl: null, bioguideId: null };
+  };
 
   const contestCandMap = new Map<string, CandidateResult[]>();
   for (const r of contestsRes.results || []) {
@@ -2740,6 +3133,11 @@ app.post("/api/deck", async (c) => {
         candidateName: office.jurisdictionName,
         party: "Nonpartisan Local Board",
         role: "open_seat",
+        photoUrl: null,
+        bioguideId: null,
+        topPolicies: topD?.title ? [topD.title] : [],
+        policySource: topD?.title ? "Top Local Constituent Demand" : null,
+        bioSnippet: null,
         lastVotes: null,
         totalReceipts: null,
         individualSharePct: null,
@@ -2816,6 +3214,36 @@ app.post("/api/deck", async (c) => {
             ? getRecentVotes(sc.name, "senate")
             : [];
 
+      const matchedCong =
+        office.officeType === "us_house" || office.officeType === "us_senate"
+          ? congMembers.find(
+              (m) =>
+                m.chamber === (office.officeType === "us_house" ? "house" : "senate") &&
+                last.length >= 3 &&
+                normName(m.name).includes(last)
+            ) || null
+          : null;
+
+      const resolvedBio = att?.bioguide_id || matchedCong?.bioguide_id || null;
+      const portrait = findPortrait(sc.name, resolvedBio);
+      const cacheHit = enrichMap.get(makeEnrichCacheKey(office.state, sc.name, office.officeType));
+
+      let cachedPolicies: string[] = [];
+      if (cacheHit?.policies_json) {
+        try {
+          cachedPolicies = JSON.parse(cacheHit.policies_json) as string[];
+        } catch {
+          cachedPolicies = [];
+        }
+      }
+      if (prof?.policy_will_pass && cachedPolicies.length === 0) {
+        cachedPolicies = prof.policy_will_pass
+          .split(/[;\n•]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 3);
+      }
+
       cards.push({
         id: `${office.officeKey}::${sc.name}`,
         officeKey: office.officeKey,
@@ -2836,6 +3264,14 @@ app.post("/api/deck", async (c) => {
         candidateName: sc.name,
         party: sc.party,
         role: sc.role,
+        photoUrl: portrait.photoUrl || cacheHit?.photo_url || null,
+        bioguideId: portrait.bioguideId || resolvedBio,
+        topPolicies: cachedPolicies,
+        policySource:
+          cachedPolicies.length > 0
+            ? cacheHit?.source_label || "Candidate Filing"
+            : null,
+        bioSnippet: cacheHit?.bio_snippet || null,
         lastVotes: sc.lastVotes,
         totalReceipts: fin?.total_receipts ?? null,
         individualSharePct: indPct,
@@ -2856,6 +3292,26 @@ app.post("/api/deck", async (c) => {
   }
 
   return c.json({ cards });
+});
+
+// On-demand D1-cached real public portrait + 3 Main Policies / Causes enrichment for any candidate card
+app.post("/api/enrich-card", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { card?: DeckCandidateCard } | null;
+  if (!body?.card || body.card.isSeatOnlyCard) {
+    return c.json({ photoUrl: null, topPolicies: [], policySource: null, bioSnippet: null });
+  }
+  const card = body.card;
+  const result = await enrichCandidatePublicRecord(c.env.DB, c.env.AI, {
+    candidateName: card.candidateName,
+    state: card.state,
+    officeType: card.officeType,
+    officeLabel: card.officeLabel,
+    party: card.party,
+    existingPhotoUrl: card.photoUrl,
+    bioguideId: card.bioguideId,
+    recentVotes: card.recentVotes,
+  });
+  return c.json(result);
 });
 
 // Live AI Chat with ANY Politician / Seat grounded strictly in official D1 public records (Cloudflare Workers AI)
@@ -2962,6 +3418,15 @@ app.post("/api/chat", async (c) => {
       card.contractSignedCount > 0 ? `Signed ${card.contractSignedCount}/3 articles` : "NOT YET SIGNED"
     }`
   );
+  if (card.topPolicies && card.topPolicies.length > 0) {
+    factLines.push(
+      `Known Top Policy Priorities / Causes (${card.policySource || "Public Record"}):\n` +
+        card.topPolicies.map((p, i) => `  ${i + 1}. ${p}`).join("\n")
+    );
+  }
+  if (card.bioSnippet) {
+    factLines.push(`Verified Public Biography Summary: ${card.bioSnippet}`);
+  }
   if (card.topDemandTitle) {
     factLines.push(`Top Constituent Demand on This Seat: "${card.topDemandTitle}"`);
   }
@@ -2978,19 +3443,20 @@ app.post("/api/chat", async (c) => {
     factLines.push(`Pre-Election Public Work Items Logged on Senseocracy: 0 logged yet.`);
   }
 
+  const firstName = card.candidateName.trim().split(/\s+/)[0] || card.candidateName;
   const systemPrompt = card.isSeatOnlyCard
-    ? `You are a sharp, plain-English civic briefing AI for Senseocracy helping a resident understand the local seat "${card.officeLabel}".
-Use ONLY the verified public facts below. Be concise (2-4 crisp sentences), honest, non-partisan, and practical. Never invent statistics, candidates, or budgets not listed below. If something is not in the public record below, say so plainly.
+    ? `You are the live local-seat briefing guide for "${card.officeLabel}".
+Use ONLY the verified public facts below. Be crisp, human, and direct (2-3 sentences). Never invent statistics, candidates, or budgets not listed below.
 
 VERIFIED PUBLIC RECORD:
 ${factLines.join("\n")}`
-    : `You are an AI public-record simulation representing the public record of ${card.candidateName} (${card.party}, ${card.officeLabel}) on Senseocracy.
+    : `You are AI ${card.candidateName} ("AI ${firstName}"), speaking directly one-on-one with a voter in ${card.jurisdictionName} (${card.party}, ${card.officeLabel}).
 Rules:
-1. Speak directly in first person ("In my public record...") OR candid Q&A style while staying 100% transparent if asked that you are an AI grounded strictly in official public records.
-2. Be crisp, human, and direct (2-4 punchy sentences max — never corporate PR fluff, never robotic essays).
-3. Cite ONLY the exact verified numbers, votes, FEC totals, PAC ads, and pledge status listed below. NEVER fabricate a bill vote, dollar amount, endorsement, or commitment that is not in the record below.
-4. If the user asks about a stance, vote, or commitment not recorded below (e.g., weekly town hall or a specific bill not listed), honestly acknowledge it is not yet on the public record and explain what they can demand via the District Contract.
-5. Stay fair, balanced, and non-defamatory across all political parties.
+1. Talk naturally and directly in first person ("I", "my") as AI ${firstName} — candid, sharp, conversational, like texting a real candidate who actually answers tough questions. Never sound robotic (avoid clunky boilerplate like "In my public record, I have not yet..."). If the voter asks whether you are AI, say plainly yes, you are AI ${firstName} grounded in ${card.candidateName}'s real public record.
+2. Keep every reply punchy and scannable: 2 to 3 crisp sentences max.
+3. Ground EVERY dollar, vote, policy priority, PAC ad number, and commitment strictly in the VERIFIED PUBLIC RECORD below. NEVER invent a bill, vote, endorsement, dollar figure, or pledge that is not listed below.
+4. If the voter presses you on something you haven't committed to yet (like a weekly open town hall or signing the District Contract), own it honestly in first person (e.g. "I haven't signed onto a weekly town hall pledge here yet — if neighbors in ${card.jurisdictionName} put it in the District Contract, that's how you hold me to it.").
+5. Stay fair, grounded, and respectful across all parties.
 
 VERIFIED PUBLIC RECORD:
 ${factLines.join("\n")}`;
@@ -3001,15 +3467,6 @@ ${factLines.join("\n")}`;
     { role: "user" as const, content: question },
   ];
 
-  const extractText = (res: unknown): string | null => {
-    if (!res || typeof res !== "object") return null;
-    const obj = res as Record<string, unknown>;
-    if (typeof obj.response === "string" && obj.response.trim()) return obj.response.trim();
-    const choices = obj.choices as Array<{ message?: { content?: string } }> | undefined;
-    if (choices?.[0]?.message?.content?.trim()) return choices[0].message.content.trim();
-    return null;
-  };
-
   let reply: string | null = null;
   let modelUsed = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
@@ -3019,7 +3476,7 @@ ${factLines.join("\n")}`;
       max_tokens: 240,
       temperature: 0.45,
     });
-    reply = extractText(out);
+    reply = extractAiText(out);
   } catch (err) {
     console.error(JSON.stringify({ event: "ai_primary_error", error: String(err) }));
     try {
@@ -3029,7 +3486,7 @@ ${factLines.join("\n")}`;
         max_tokens: 240,
         temperature: 0.45,
       });
-      reply = extractText(out2);
+      reply = extractAiText(out2);
     } catch (err2) {
       console.error(JSON.stringify({ event: "ai_fallback_error", error: String(err2) }));
     }
