@@ -1,9 +1,12 @@
 import type {
+  ChatMessage,
+  DeckCandidateCard,
   FogPoint,
   HealthStats,
   OfficeDetailResponse,
   OfficeType,
   PowerMapResponse,
+  PowerStackOffice,
   RadarRow,
   RosterPick,
   ScoutingSpecimen,
@@ -86,6 +89,28 @@ export function lookupPowerMap(address: string): Promise<PowerMapResponse> {
   return apiFetch<PowerMapResponse>("/api/power-map", {
     method: "POST",
     body: JSON.stringify({ address }),
+  });
+}
+
+export function fetchSwipeDeck(
+  offices: PowerStackOffice[],
+  state: string
+): Promise<{ cards: DeckCandidateCard[] }> {
+  return apiFetch<{ cards: DeckCandidateCard[] }>("/api/deck", {
+    method: "POST",
+    body: JSON.stringify({ offices, state }),
+  });
+}
+
+export function chatWithPolitician(payload: {
+  card: DeckCandidateCard;
+  messages: ChatMessage[];
+  question: string;
+  streetSummary?: string;
+}): Promise<{ reply: string; model: string }> {
+  return apiFetch<{ reply: string; model: string }>("/api/chat", {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }
 

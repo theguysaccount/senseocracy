@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, Check, ExternalLink } from "lucide-react";
+import { ArrowRight, Check, ExternalLink, Layers } from "lucide-react";
 import type {
   GeocodedLocation,
   PowerStackOffice,
@@ -17,6 +17,7 @@ interface PowerStackPanelProps {
   voterLinks: VoterLinks | null;
   onChangeAddress: () => void;
   onOpenRosterShare: () => void;
+  onSwitchToSwipe?: () => void;
 }
 
 const TIER_ORDER: Tier[] = ["local", "state", "national"];
@@ -29,6 +30,7 @@ export function PowerStackPanel({
   voterLinks,
   onChangeAddress,
   onOpenRosterShare,
+  onSwitchToSwipe,
 }: PowerStackPanelProps) {
   const [tierFilter, setTierFilter] = useState<"all" | Tier>("all");
   const visibleTiers = tierFilter === "all" ? TIER_ORDER : [tierFilter];
@@ -53,13 +55,23 @@ export function PowerStackPanel({
             {location.stateSenateDistrict ? ` · SD-${location.stateSenateDistrict}` : ""}
             {location.stateHouseDistrict ? ` · HD-${location.stateHouseDistrict}` : ""}
           </div>
-          <div className="flex items-center gap-5 text-[13px]">
+          <div className="flex flex-wrap items-center gap-3 text-[13px]">
+            {onSwitchToSwipe && (
+              <button
+                type="button"
+                onClick={onSwitchToSwipe}
+                className="btn-arcade-blue inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[12px] font-extrabold cursor-pointer"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                Back to Swipe Deck
+              </button>
+            )}
             {voterLinks?.checkRegistrationUrl && (
               <a
                 href={voterLinks.checkRegistrationUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 text-[#163766] underline decoration-[#B8C7DC] underline-offset-4 hover:text-[#B91C1C] hover:decoration-[#B91C1C]"
+                className="inline-flex items-center gap-1 font-semibold text-[#163766] underline decoration-[#B8C7DC] underline-offset-4 hover:text-[#E11D48] hover:decoration-[#E11D48]"
               >
                 Check {location.state} registration
                 <ExternalLink className="h-3 w-3" />
@@ -68,7 +80,7 @@ export function PowerStackPanel({
             <button
               type="button"
               onClick={onChangeAddress}
-              className="text-[#0B1F3A] underline decoration-[#0B1F3A] underline-offset-4 hover:text-[#B91C1C] hover:decoration-[#B91C1C] cursor-pointer"
+              className="font-semibold text-[#0B1F3A] underline decoration-[#0B1F3A] underline-offset-4 hover:text-[#E11D48] hover:decoration-[#E11D48] cursor-pointer"
             >
               Change street
             </button>

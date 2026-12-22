@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
+  DeckCandidateCard,
   HealthStats,
   OfficeDetailResponse,
   PolicyDemand,
@@ -12,6 +13,7 @@ import {
   fetchHealth,
   fetchOfficeDetail,
   fetchSharedRoster,
+  fetchSwipeDeck,
   getSessionToken,
   getStoredRefCode,
   loadLocalDraftPicks,
@@ -21,6 +23,9 @@ import {
 } from "./lib/api";
 import { TopNav } from "./components/TopNav";
 import { AddressHero } from "./components/AddressHero";
+import { SwipeBallotDeck } from "./components/SwipeBallotDeck";
+import { BallotCompleteView } from "./components/BallotCompleteView";
+import { PoliticianChatDrawer } from "./components/PoliticianChatDrawer";
 import { PowerStackPanel } from "./components/PowerStackPanel";
 import { ContractWorkspace } from "./components/ContractWorkspace";
 import { TradeoffBriefModal } from "./components/TradeoffBriefModal";
@@ -31,31 +36,44 @@ import { SharedRosterView } from "./components/SharedRosterView";
 import { LeverageRadar } from "./components/LeverageRadar";
 import { MechanismView } from "./components/MechanismView";
 
+type StreetMode = "swipe" | "complete" | "list";
+
 export function App() {
   const sessionToken = useMemo(() => getSessionToken(), []);
 
   const [activeView, setActiveView] = useState<"power-map" | "radar" | "mechanism" | "roster">(
     "power-map"
   );
+  const [streetMode, setStreetMode] = useState<StreetMode>("swipe");
   const [health, setHealth] = useState<HealthStats | null>(null);
 
   // Shared Roster View (?roster=WA-XXXXXX)
   const [sharedRoster, setSharedRoster] = useState<SharedRoster | null>(null);
 
-  // Local Ballot Draft Roster Picks
+  // Local Ballot Draft Roster Picks + Fun Swipe Streak
   const [draftPicks, setDraftPicks] = useState<Record<string, RosterPick>>(() =>
     loadLocalDraftPicks()
   );
+  const [streakCount, setStreakCount] = useState(0);
 
-  // 3-Act Flow
+  // Street Power Map & Swipe Deck
   const [powerMap, setPowerMap] = useState<PowerMapResponse | null>(null);
+  const [deckCards, setDeckCards] = useState<DeckCandidateCard[]>([]);
+  const [deckLoading, setDeckLoading] = useState(false);
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [selectedOfficeKey, setSelectedOfficeKey] = useState<string | null>(null);
 
-  // Selected Office Detail
+  // Selected Office Detail (Dossier)
   const [officeDetail, setOfficeDetail] = useState<OfficeDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+
+  // Live AI Politician Chat Drawer
+  const [chatState, setChatState] = useState<{
+    card: DeckCandidateCard;
+    onDraft?: () => void;
+    onPass?: () => void;
+  } | null>(null);
 
   // Modals
   const [briefDemand, setBriefDemand] = useState<PolicyDemand | null>(null);
@@ -143,7 +161,16 @@ export function App() {
       setSelectedOfficeKey(null);
       setOfficeDetail(null);
       setActiveView("power-map");
+      setStreetMode("swipe");
       window.scrollTo({ top: 0, behavior: "smooth" });
+
+      // Load Tinder swipe deck immediately for this street
+      setDeckLoading(true);
+      setDeckCards([]);
+      fetchSwipeDeck(data.offices, data.location.state)
+        .then((res) => setDeckCards(res.cards))
+        .catch(() => setDeckCards([]))
+        .finally(() => setDeckLoading(false));
     } catch (err) {
       setLookupError(err instanceof Error ? err.message : "Address lookup failed.");
     } finally {
@@ -156,29 +183,47 @@ export function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  const persistPickForOffice = useCallback(
+    async (office: PowerStackOffice, candidateName: string, party?: string | null) => {
+      const nextPick: RosterPick = {
+        officeKey: office.officeKey,
+        tier: office.tier,
+        officeType: office.officeType,
+        jurisdictionName: office.jurisdictionName,
+        candidateName,
+        party: party ?? null,
+        reason: draftPicks[office.officeKey]?.reason || "",
+        marginVotes: office.marginVotes,
+      };
+      const nextMap = { ...draftPicks, [office.officeKey]: nextPick };
+      setDraftPicks(nextMap);
+      saveLocalDraftPicks(nextMap);
+
+      await saveDraftPick({
+        sessionToken,
+        officeKey: office.officeKey,
+        candidateName,
+        note: nextPick.reason,
+        state: office.state,
+      }).catch(() => {});
+    },
+    [draftPicks, sessionToken]
+  );
+
   async function handleDraftPick(candidateName: string, party?: string | null) {
     if (!selectedOffice) return;
-    const nextPick: RosterPick = {
-      officeKey: selectedOffice.officeKey,
-      tier: selectedOffice.tier,
-      officeType: selectedOffice.officeType,
-      jurisdictionName: selectedOffice.jurisdictionName,
-      candidateName,
-      party: party ?? null,
-      reason: draftPicks[selectedOffice.officeKey]?.reason || "",
-      marginVotes: selectedOffice.marginVotes,
-    };
-    const nextMap = { ...draftPicks, [selectedOffice.officeKey]: nextPick };
-    setDraftPicks(nextMap);
-    saveLocalDraftPicks(nextMap);
+    await persistPickForOffice(selectedOffice, candidateName, party);
+  }
 
-    await saveDraftPick({
-      sessionToken,
-      officeKey: selectedOffice.officeKey,
-      candidateName,
-      note: nextPick.reason,
-      state: selectedOffice.state,
-    }).catch(() => {});
+  function handleDraftFromDeck(card: DeckCandidateCard) {
+    if (!powerMap) return;
+    const office = powerMap.offices.find((o) => o.officeKey === card.officeKey);
+    if (!office) return;
+    void persistPickForOffice(office, card.candidateName, card.party);
+  }
+
+  function handleHoldOutFromDeck(office: PowerStackOffice) {
+    void persistPickForOffice(office, "HOLDING_OUT", null);
   }
 
   function handleUpdatePickReason(officeKey: string, reason: string) {
@@ -209,8 +254,17 @@ export function App() {
     }
   }
 
+  function handleResetAddress() {
+    setPowerMap(null);
+    setDeckCards([]);
+    setOfficeDetail(null);
+    setSelectedOfficeKey(null);
+    setLookupError(null);
+    setStreetMode("swipe");
+  }
+
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-[#0B1F3A] flex flex-col">
+    <div className="min-h-screen bg-[#F4F7FB] text-[#0B1F3A] flex flex-col">
       <TopNav
         activeView={activeView}
         onChangeView={(v) => {
@@ -219,15 +273,14 @@ export function App() {
         }}
         health={health}
         draftCount={streetDraftPicks.length}
+        streakCount={streakCount}
         hasAddress={Boolean(powerMap)}
-        onResetAddress={() => {
-          setPowerMap(null);
-          setOfficeDetail(null);
-          setSelectedOfficeKey(null);
-          setLookupError(null);
-        }}
+        onResetAddress={handleResetAddress}
         onOpenMyRoster={() => {
           if (powerMap && streetDraftPicks.length > 0) {
+            setSelectedOfficeKey(null);
+            setActiveView("power-map");
+            setStreetMode("complete");
             setShowRosterModal(true);
           }
         }}
@@ -246,7 +299,7 @@ export function App() {
           />
         )}
 
-        {/* ACT I: Front Page */}
+        {/* ACT I: Neo-Modern Gamified Red, White & Blue Front Page */}
         {activeView === "power-map" && !powerMap && (
           <AddressHero
             onLookup={handleLookup}
@@ -257,27 +310,90 @@ export function App() {
               setActiveView("radar");
               window.scrollTo({ top: 0, behavior: "smooth" });
             }}
+            onChatPreviewCard={(card) => setChatState({ card })}
           />
         )}
 
-        {/* ACT II: Your Street Ballot Draft Board */}
-        {activeView === "power-map" && powerMap && !selectedOffice && (
-          <PowerStackPanel
-            location={powerMap.location}
-            offices={powerMap.offices}
-            draftPicks={draftPicks}
-            onSelectOffice={handleSelectOffice}
-            voterLinks={powerMap.voterLinks}
-            onChangeAddress={() => {
-              setPowerMap(null);
-              setOfficeDetail(null);
-              setSelectedOfficeKey(null);
-            }}
-            onOpenRosterShare={() => setShowRosterModal(true)}
-          />
-        )}
+        {/* ACT II-A: TINDER FOR POLITICIANS SWIPE DECK (Default after address lookup!) */}
+        {activeView === "power-map" &&
+          powerMap &&
+          !selectedOffice &&
+          streetMode === "swipe" && (
+            <SwipeBallotDeck
+              location={powerMap.location}
+              offices={powerMap.offices}
+              cards={deckCards}
+              deckLoading={deckLoading}
+              draftPicks={draftPicks}
+              streakCount={streakCount}
+              chatOpen={Boolean(chatState)}
+              onDraftCard={handleDraftFromDeck}
+              onHoldOutSeat={handleHoldOutFromDeck}
+              onOpenChat={(card, actions) =>
+                setChatState({ card, onDraft: actions.onDraft, onPass: actions.onPass })
+              }
+              onOpenDossier={handleSelectOffice}
+              onSwitchToList={() => {
+                setStreetMode("list");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              onFinishBallot={() => {
+                setStreetMode("complete");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              onChangeAddress={handleResetAddress}
+              onIncrementStreak={() => setStreakCount((n) => n + 1)}
+            />
+          )}
 
-        {/* ACT III: Seat Scouting Room & Swing-Vote Contract */}
+        {/* ACT II-B: BALLOT COMPLETE CELEBRATION & SHARE SUMMARY */}
+        {activeView === "power-map" &&
+          powerMap &&
+          !selectedOffice &&
+          streetMode === "complete" && (
+            <BallotCompleteView
+              location={powerMap.location}
+              offices={powerMap.offices}
+              cards={deckCards}
+              draftPicks={draftPicks}
+              streakCount={streakCount}
+              voterLinks={powerMap.voterLinks}
+              onShareRoster={() => setShowRosterModal(true)}
+              onResumeSwiping={() => {
+                setStreetMode("swipe");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              onViewList={() => {
+                setStreetMode("list");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              onOpenDossier={handleSelectOffice}
+              onOpenChat={(card) => setChatState({ card })}
+              onChangeAddress={handleResetAddress}
+            />
+          )}
+
+        {/* ACT II-C: FULL STREET BALLOT LIST VIEW */}
+        {activeView === "power-map" &&
+          powerMap &&
+          !selectedOffice &&
+          streetMode === "list" && (
+            <PowerStackPanel
+              location={powerMap.location}
+              offices={powerMap.offices}
+              draftPicks={draftPicks}
+              onSelectOffice={handleSelectOffice}
+              voterLinks={powerMap.voterLinks}
+              onChangeAddress={handleResetAddress}
+              onOpenRosterShare={() => setShowRosterModal(true)}
+              onSwitchToSwipe={() => {
+                setStreetMode("swipe");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+            />
+          )}
+
+        {/* ACT III: FULL SEAT DOSSIER, 60-SEC BRIEF & SWING-VOTE CONTRACT */}
         {activeView === "power-map" && powerMap && selectedOffice && (
           <ContractWorkspace
             office={selectedOffice}
@@ -308,8 +424,7 @@ export function App() {
         {activeView === "radar" && (
           <LeverageRadar
             onLookupStateExample={() => {
-              setPowerMap(null);
-              setSelectedOfficeKey(null);
+              handleResetAddress();
               setActiveView("power-map");
               window.scrollTo({ top: 0, behavior: "smooth" });
             }}
@@ -327,19 +442,60 @@ export function App() {
         )}
       </main>
 
-      {/* Quiet Federal Navy Colophon Footer */}
-      <footer className="mt-16 border-t-[3px] border-[#B91C1C] bg-[#0B1F3A] text-[#B8C7DC]">
+      {/* Clean Patriotic Footer */}
+      <footer className="mt-10 bg-[#0B1F3A] text-[#B8C7DC]">
+        <div className="h-[4px] w-full patriotic-stripe" />
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-6 text-[12px] sm:px-8">
-          <div className="flex items-baseline gap-3">
-            <span className="font-editorial text-[17px] text-white">Senseocracy</span>
-            <span className="text-[#E53E3E] text-[10px]">★</span>
-            <span>FEC filings · U.S. Census Geocoder · 119th Congress roll calls · Zero fake scores</span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="font-display text-[17px] font-extrabold text-white">Senseocracy</span>
+            <span className="text-[#E11D48] text-[12px]">★</span>
+            <span>
+              Official FEC filings · U.S. Census Geocoder · 119th Congress roll calls · Live AI
+              grounded in public records
+            </span>
           </div>
-          <div className="font-mono-num text-[11px] uppercase tracking-[0.12em] text-[#9BB0CE]">
-            Draft Your Government
+          <div className="font-mono-num text-[11px] font-bold uppercase tracking-[0.12em] text-[#93C5FD]">
+            Swipe · Grill · Draft
           </div>
         </div>
       </footer>
+
+      {/* LIVE AI POLITICIAN CHAT DRAWER */}
+      {chatState && (
+        <PoliticianChatDrawer
+          card={chatState.card}
+          streetSummary={powerMap?.location.matchedAddress}
+          canDraft={Boolean(powerMap)}
+          onDraftFromChat={
+            chatState.onDraft ||
+            (powerMap
+              ? () => {
+                  if (chatState.card.isSeatOnlyCard) {
+                    const office = powerMap.offices.find(
+                      (o) => o.officeKey === chatState.card.officeKey
+                    );
+                    if (office) handleHoldOutFromDeck(office);
+                  } else {
+                    handleDraftFromDeck(chatState.card);
+                  }
+                  setStreakCount((n) => n + 1);
+                }
+              : undefined)
+          }
+          onPassFromChat={
+            chatState.onPass ||
+            (powerMap
+              ? () => {
+                  const office = powerMap.offices.find(
+                    (o) => o.officeKey === chatState.card.officeKey
+                  );
+                  if (office) handleHoldOutFromDeck(office);
+                }
+              : undefined)
+          }
+          onClose={() => setChatState(null)}
+        />
+      )}
 
       {/* Modals */}
       {briefDemand && selectedOffice && (

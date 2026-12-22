@@ -132,6 +132,48 @@ export interface PowerMapResponse {
   fogPoints: FogPoint[];
 }
 
+export interface DeckCandidateCard {
+  id: string; // officeKey::candidateName or officeKey::SEAT_OPEN
+  officeKey: string;
+  tier: Tier;
+  officeType: OfficeType;
+  state: string;
+  districtCode: string;
+  jurisdictionName: string;
+  officeLabel: string;
+  marginVotes: number | null;
+  marginPct: number | null;
+  electionYear: number | null;
+  verifiedBlocCount: number;
+  schoolFinance?: SchoolFinanceProfile | null;
+  candidateIndex: number;
+  totalCandidatesInSeat: number;
+  isSeatOnlyCard: boolean; // true when no indexed candidate names exist yet (local board)
+  candidateName: string;
+  party: string;
+  role: CandidateLedgerRow["role"] | "open_seat";
+  lastVotes: number | null;
+  totalReceipts: number | null;
+  individualSharePct: number | null;
+  pacSupportSpend: number;
+  pacOpposeSpend: number;
+  attendancePct: number | null;
+  votesCast: number | null;
+  totalVotesRecorded: number | null;
+  weeklyTownHallPledged: boolean;
+  workLogCount: number;
+  contractSignedCount: number;
+  neighborDraftCount: number;
+  topDemandId: string | null;
+  topDemandTitle: string | null;
+  recentVotes: { billCode: string | null; title: string; vote: string; voteDate: string }[];
+}
+
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
 export interface PolicyDemand {
   id: string;
   officeKey: string | null;

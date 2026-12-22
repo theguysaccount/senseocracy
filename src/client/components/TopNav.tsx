@@ -1,3 +1,4 @@
+import { Flame, Star } from "lucide-react";
 import type { HealthStats } from "../../shared/types";
 import { formatNum } from "../lib/api";
 
@@ -6,6 +7,7 @@ interface TopNavProps {
   onChangeView: (view: "power-map" | "radar" | "mechanism") => void;
   health: HealthStats | null;
   draftCount: number;
+  streakCount: number;
   hasAddress: boolean;
   onResetAddress: () => void;
   onOpenMyRoster: () => void;
@@ -16,49 +18,64 @@ export function TopNav({
   onChangeView,
   health,
   draftCount,
+  streakCount,
   hasAddress,
   onResetAddress,
   onOpenMyRoster,
 }: TopNavProps) {
   return (
-    <header className="sticky top-0 z-40 bg-[#0B1F3A] text-white border-b-[3px] border-[#B91C1C]">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3.5 sm:px-8">
+    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b-2 border-[#DCE4F0]">
+      {/* Thin Patriotic Red-White-Blue Crown Bar */}
+      <div className="h-[4px] w-full patriotic-stripe" />
+
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-8">
+        {/* Brand */}
         <button
           type="button"
           onClick={() => {
             onChangeView("power-map");
             if (hasAddress) onResetAddress();
           }}
-          className="flex items-baseline gap-3 text-left cursor-pointer group"
+          className="flex items-center gap-2.5 text-left cursor-pointer group"
         >
-          <span className="font-editorial text-[24px] font-medium tracking-[-0.02em] text-white leading-none">
-            Senseocracy
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0B1F3A] text-white shadow-sm transition group-hover:bg-[#2563EB]">
+            <Star className="h-4.5 w-4.5 fill-[#E11D48] text-[#E11D48]" />
           </span>
-          <span className="hidden sm:inline font-mono-num text-[10px] text-[#E53E3E]">★</span>
-          <span className="hidden sm:inline font-mono-num text-[11px] uppercase tracking-[0.16em] text-[#B8C7DC]">
-            Draft Your Government
-          </span>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-display text-[20px] font-extrabold tracking-[-0.03em] text-[#0B1F3A] leading-none">
+                Senseocracy
+              </span>
+              <span className="hidden sm:inline-flex items-center rounded-full bg-[#EFF6FF] border border-[#BFDBFE] px-2 py-0.5 font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                Live Ballot
+              </span>
+            </div>
+            <div className="hidden sm:block text-[11px] font-medium text-[#6C7F99] leading-tight mt-0.5">
+              Real stats · AI politician chat · Shareable ballot
+            </div>
+          </div>
         </button>
 
-        <nav className="flex items-center gap-5 sm:gap-6 text-[13px]">
+        {/* Center / Right Navigation Pills */}
+        <nav className="flex items-center gap-1.5 sm:gap-2 text-[13px] font-semibold">
           <button
             type="button"
             onClick={() => onChangeView("power-map")}
-            className={`pb-0.5 transition cursor-pointer ${
+            className={`rounded-full px-3.5 py-1.5 transition cursor-pointer ${
               activeView === "power-map"
-                ? "font-medium text-white border-b border-white"
-                : "text-[#B8C7DC] hover:text-white"
+                ? "bg-[#0B1F3A] text-white shadow-sm"
+                : "text-[#475B78] hover:bg-[#EEF3FA] hover:text-[#0B1F3A]"
             }`}
           >
-            My Ballot
+            Swipe Ballot
           </button>
           <button
             type="button"
             onClick={() => onChangeView("radar")}
-            className={`pb-0.5 transition cursor-pointer ${
+            className={`rounded-full px-3.5 py-1.5 transition cursor-pointer ${
               activeView === "radar"
-                ? "font-medium text-white border-b border-white"
-                : "text-[#B8C7DC] hover:text-white"
+                ? "bg-[#0B1F3A] text-white shadow-sm"
+                : "text-[#475B78] hover:bg-[#EEF3FA] hover:text-[#0B1F3A]"
             }`}
           >
             Closest Races
@@ -66,25 +83,37 @@ export function TopNav({
           <button
             type="button"
             onClick={() => onChangeView("mechanism")}
-            className={`pb-0.5 transition cursor-pointer ${
+            className={`hidden md:inline-flex rounded-full px-3.5 py-1.5 transition cursor-pointer ${
               activeView === "mechanism"
-                ? "font-medium text-white border-b border-white"
-                : "text-[#B8C7DC] hover:text-white"
+                ? "bg-[#0B1F3A] text-white shadow-sm"
+                : "text-[#475B78] hover:bg-[#EEF3FA] hover:text-[#0B1F3A]"
             }`}
           >
             How It Works
           </button>
+
+          {streakCount > 0 && (
+            <span
+              title="Swipe streak"
+              className="hidden sm:inline-flex items-center gap-1 rounded-full bg-[#FFF1F2] border border-[#FECDD3] px-2.5 py-1 font-mono-num text-[12px] font-bold text-[#E11D48]"
+            >
+              <Flame className="h-3.5 w-3.5 fill-[#E11D48] text-[#E11D48]" />
+              {streakCount}
+            </span>
+          )}
+
           {draftCount > 0 ? (
             <button
               type="button"
               onClick={onOpenMyRoster}
-              className="border border-white/30 bg-[#163766] px-3 py-1 font-mono-num text-[11px] font-medium text-white hover:bg-[#B91C1C] hover:border-[#B91C1C] transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#2563EB] px-3.5 py-1.5 font-mono-num text-[12px] font-bold text-white shadow-sm transition hover:bg-[#1D4ED8] cursor-pointer"
             >
-              My Roster ({draftCount})
+              <Star className="h-3.5 w-3.5 fill-white text-white" />
+              My Ballot ({draftCount})
             </button>
           ) : health ? (
-            <span className="hidden md:inline-block border-l border-[#233D63] pl-5 font-mono-num text-[11px] text-[#9BB0CE]">
-              {formatNum(health.totalContests)} races indexed
+            <span className="hidden lg:inline-flex items-center rounded-full bg-[#F4F7FB] border border-[#DCE4F0] px-3 py-1 font-mono-num text-[11px] font-semibold text-[#475B78]">
+              {formatNum(health.totalContests)} real races
             </span>
           ) : null}
         </nav>

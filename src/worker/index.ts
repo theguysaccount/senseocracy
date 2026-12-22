@@ -4,7 +4,9 @@ import type {
   CandidateLedgerRow,
   CandidateResult,
   CandidateWorkLog,
+  ChatMessage,
   CongressVoteRecord,
+  DeckCandidateCard,
   FogPoint,
   GeocodedLocation,
   HealthStats,
@@ -367,6 +369,9 @@ interface SchoolRow {
 
 interface FinanceRow {
   candidate_id: string;
+  state: string;
+  office: string;
+  district: string | null;
   display_name: string;
   name_norm: string;
   party: string | null;
@@ -2515,6 +2520,529 @@ app.get("/api/fog", async (c) => {
   }));
 
   return c.json({ points });
+});
+
+// Build instant zero-latency Tinder-style swipe deck for all offices on a user's street
+app.post("/api/deck", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as {
+    offices?: PowerStackOffice[];
+    state?: string;
+  } | null;
+
+  const offices = body?.offices || [];
+  const state = (body?.state || offices[0]?.state || "").toUpperCase();
+  if (!offices.length || !state) {
+    return c.json({ cards: [] as DeckCandidateCard[] });
+  }
+
+  const db = c.env.DB;
+  const officeKeys = offices.map((o) => o.officeKey);
+  const placeholders = officeKeys.map(() => "?").join(",");
+
+  const [
+    contestsRes,
+    financeRes,
+    attendanceRes,
+    profilesRes,
+    workLogsRes,
+    commitsRes,
+    draftsRes,
+    demandsRes,
+    houseVotesRes,
+    senateVotesRes,
+    congMembersRes,
+  ] = await Promise.all([
+    db
+      .prepare(`SELECT office_key, candidates_json FROM civic_contests WHERE office_key IN (${placeholders})`)
+      .bind(...officeKeys)
+      .all<{ office_key: string; candidates_json: string | null }>(),
+    db
+      .prepare(`SELECT * FROM civic_candidate_finance WHERE state = ?`)
+      .bind(state)
+      .all<FinanceRow>(),
+    db
+      .prepare(`SELECT * FROM civic_member_attendance WHERE state = ?`)
+      .bind(state)
+      .all<AttendanceRow>(),
+    db
+      .prepare(`SELECT * FROM candidate_profiles_live WHERE office_key IN (${placeholders})`)
+      .bind(...officeKeys)
+      .all<{
+        office_key: string;
+        candidate_name: string;
+        candidate_name_norm: string;
+        party: string | null;
+        weekly_town_hall_pledged: number;
+      }>(),
+    db
+      .prepare(
+        `SELECT office_key, candidate_name, COUNT(*) AS n FROM candidate_work_logs
+         WHERE office_key IN (${placeholders}) GROUP BY office_key, candidate_name`
+      )
+      .bind(...officeKeys)
+      .all<{ office_key: string; candidate_name: string; n: number }>(),
+    db
+      .prepare(
+        `SELECT office_key, candidate_name, demand_ids_json FROM candidate_commitments
+         WHERE status = 'publicly_committed' AND office_key IN (${placeholders})`
+      )
+      .bind(...officeKeys)
+      .all<{ office_key: string; candidate_name: string; demand_ids_json: string }>(),
+    db
+      .prepare(
+        `SELECT office_key, candidate_name, COUNT(*) AS n FROM seat_draft_picks
+         WHERE office_key IN (${placeholders}) AND candidate_name != 'HOLDING_OUT'
+         GROUP BY office_key, candidate_name`
+      )
+      .bind(...officeKeys)
+      .all<{ office_key: string; candidate_name: string; n: number }>(),
+    db
+      .prepare(`SELECT id, office_type, title FROM policy_demands WHERE office_key IS NULL ORDER BY id ASC`)
+      .all<{ id: string; office_type: OfficeType; title: string }>(),
+    db
+      .prepare(`SELECT vote_date, bill_code, title, member_votes_json FROM civic_congress_votes WHERE chamber = 'house' ORDER BY vote_date DESC LIMIT 8`)
+      .all<{ vote_date: string; bill_code: string | null; title: string; member_votes_json: string }>(),
+    db
+      .prepare(`SELECT vote_date, bill_code, title, member_votes_json FROM civic_congress_votes WHERE chamber = 'senate' ORDER BY vote_date DESC LIMIT 8`)
+      .all<{ vote_date: string; bill_code: string | null; title: string; member_votes_json: string }>(),
+    db
+      .prepare(`SELECT bioguide_id, name, chamber FROM civic_congress_members WHERE state = ?`)
+      .bind(state)
+      .all<{ bioguide_id: string; name: string; chamber: string }>(),
+  ]);
+
+  const contestCandMap = new Map<string, CandidateResult[]>();
+  for (const r of contestsRes.results || []) {
+    if (r.candidates_json) {
+      try {
+        contestCandMap.set(r.office_key, JSON.parse(r.candidates_json) as CandidateResult[]);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const topDemandByType = new Map<OfficeType, { id: string; title: string }>();
+  for (const d of demandsRes.results || []) {
+    if (!topDemandByType.has(d.office_type)) {
+      topDemandByType.set(d.office_type, { id: d.id, title: d.title });
+    }
+  }
+
+  const financeList = financeRes.results || [];
+  const attendanceList = attendanceRes.results || [];
+  const congMembers = congMembersRes.results || [];
+
+  const getRecentVotes = (
+    name: string,
+    chamber: "house" | "senate"
+  ): { billCode: string | null; title: string; vote: string; voteDate: string }[] => {
+    const last = lastNameToken(name);
+    if (!last || last.length < 3) return [];
+    const member = congMembers.find((m) => m.chamber === chamber && normName(m.name).includes(last));
+    if (!member) return [];
+    const rows = chamber === "house" ? houseVotesRes.results || [] : senateVotesRes.results || [];
+    const out: { billCode: string | null; title: string; vote: string; voteDate: string }[] = [];
+    for (const v of rows) {
+      try {
+        const mv = JSON.parse(v.member_votes_json) as Record<string, string>;
+        const vote = mv[member.bioguide_id];
+        if (vote === "Y" || vote === "N") {
+          out.push({
+            billCode: v.bill_code,
+            title: v.title,
+            vote: vote === "Y" ? "YEA" : "NAY",
+            voteDate: v.vote_date,
+          });
+        }
+      } catch {
+        // ignore
+      }
+      if (out.length >= 4) break;
+    }
+    return out;
+  };
+
+  const cards: DeckCandidateCard[] = [];
+
+  for (const office of offices) {
+    const topD = topDemandByType.get(office.officeType) ?? null;
+    const seatCands: Array<{
+      name: string;
+      party: string;
+      role: CandidateLedgerRow["role"];
+      lastVotes: number | null;
+    }> = [];
+    const seenLasts = new Set<string>();
+
+    const pushUnique = (
+      name: string,
+      party: string,
+      role: CandidateLedgerRow["role"],
+      lastVotes: number | null
+    ) => {
+      const n = normName(name);
+      const last = lastNameToken(name);
+      if (!n || seenLasts.has(n) || (last.length >= 4 && seenLasts.has(last))) return;
+      seenLasts.add(n);
+      if (last.length >= 4) seenLasts.add(last);
+      seatCands.push({ name, party: party || "Nonpartisan", role, lastVotes });
+    };
+
+    const contestCands = contestCandMap.get(office.officeKey) || [];
+    contestCands.slice(0, 3).forEach((cc, i) => {
+      pushUnique(cc.name, cc.party || "Nonpartisan", i === 0 ? "incumbent" : "prior_nominee", cc.votes);
+    });
+
+    if (seatCands.length === 0 && office.incumbentName) {
+      pushUnique(office.incumbentName, office.incumbentParty || "Nonpartisan", "incumbent", office.winnerVotes);
+    }
+
+    // Add top active 2026 FEC candidates for U.S. House / Senate
+    if (office.officeType === "us_house") {
+      const d2 = pad2(office.districtCode);
+      financeList
+        .filter((f) => f.state === office.state && f.office === "H" && f.district === d2)
+        .sort((a, b) => (b.total_receipts ?? 0) - (a.total_receipts ?? 0))
+        .slice(0, 3)
+        .forEach((f) => {
+          const isInc = (f.incumbent_status || "").toLowerCase().includes("incumbent");
+          pushUnique(f.display_name, f.party || "Independent", isInc ? "incumbent" : "filed_2026", null);
+        });
+    }
+
+    // Add live signatory profiles
+    for (const p of profilesRes.results || []) {
+      if (p.office_key === office.officeKey) {
+        pushUnique(p.candidate_name, p.party || "Independent", "signatory", null);
+      }
+    }
+
+    // If a local board has no indexed candidates yet, create one clean Seat Challenge Card
+    if (seatCands.length === 0) {
+      cards.push({
+        id: `${office.officeKey}::OPEN_SEAT`,
+        officeKey: office.officeKey,
+        tier: office.tier,
+        officeType: office.officeType,
+        state: office.state,
+        districtCode: office.districtCode,
+        jurisdictionName: office.jurisdictionName,
+        officeLabel: office.officeLabel,
+        marginVotes: office.marginVotes,
+        marginPct: office.marginPct,
+        electionYear: office.electionYear,
+        verifiedBlocCount: office.verifiedBlocCount,
+        schoolFinance: office.schoolFinance ?? null,
+        candidateIndex: 0,
+        totalCandidatesInSeat: 1,
+        isSeatOnlyCard: true,
+        candidateName: office.jurisdictionName,
+        party: "Nonpartisan Local Board",
+        role: "open_seat",
+        lastVotes: null,
+        totalReceipts: null,
+        individualSharePct: null,
+        pacSupportSpend: 0,
+        pacOpposeSpend: 0,
+        attendancePct: null,
+        votesCast: null,
+        totalVotesRecorded: null,
+        weeklyTownHallPledged: false,
+        workLogCount: 0,
+        contractSignedCount: 0,
+        neighborDraftCount: 0,
+        topDemandId: topD?.id ?? null,
+        topDemandTitle: topD?.title ?? null,
+        recentVotes: [],
+      });
+      continue;
+    }
+
+    // Cap to top 2-3 primary contenders per seat so the swipe journey stays fast & fun (~12–16 cards total!)
+    const trimmed = seatCands.slice(0, office.officeType === "president" ? 2 : 3);
+    trimmed.forEach((sc, idx) => {
+      const n = normName(sc.name);
+      const last = lastNameToken(sc.name);
+
+      const fin =
+        office.officeType === "us_house" || office.officeType === "us_senate"
+          ? financeList.find((f) => f.name_norm === n) ||
+            financeList.find((f) => last.length >= 3 && f.name_norm.includes(last)) ||
+            null
+          : null;
+
+      const att =
+        office.officeType === "us_house" || office.officeType === "us_senate"
+          ? attendanceList.find(
+              (a) =>
+                a.chamber === (office.officeType === "us_house" ? "house" : "senate") &&
+                last.length >= 3 &&
+                normName(a.name).includes(last)
+            ) || null
+          : null;
+
+      const prof = (profilesRes.results || []).find(
+        (p) => p.office_key === office.officeKey && (p.candidate_name_norm === n || lastNameToken(p.candidate_name) === last)
+      );
+      const wl = (workLogsRes.results || []).find(
+        (w) => w.office_key === office.officeKey && normName(w.candidate_name) === n
+      );
+      const com = (commitsRes.results || []).find(
+        (cm) => cm.office_key === office.officeKey && normName(cm.candidate_name) === n
+      );
+      const dr = (draftsRes.results || []).find(
+        (d) => d.office_key === office.officeKey && normName(d.candidate_name) === n
+      );
+
+      const indPct =
+        fin && fin.total_receipts && fin.total_receipts > 0 && fin.individual_contributions != null
+          ? Math.min(100, Math.round((fin.individual_contributions / fin.total_receipts) * 100))
+          : null;
+
+      let signedCnt = 0;
+      if (com?.demand_ids_json) {
+        try {
+          signedCnt = (JSON.parse(com.demand_ids_json) as string[]).length;
+        } catch {
+          signedCnt = 0;
+        }
+      }
+
+      const recentVotes =
+        office.officeType === "us_house"
+          ? getRecentVotes(sc.name, "house")
+          : office.officeType === "us_senate"
+            ? getRecentVotes(sc.name, "senate")
+            : [];
+
+      cards.push({
+        id: `${office.officeKey}::${sc.name}`,
+        officeKey: office.officeKey,
+        tier: office.tier,
+        officeType: office.officeType,
+        state: office.state,
+        districtCode: office.districtCode,
+        jurisdictionName: office.jurisdictionName,
+        officeLabel: office.officeLabel,
+        marginVotes: office.marginVotes,
+        marginPct: office.marginPct,
+        electionYear: office.electionYear,
+        verifiedBlocCount: office.verifiedBlocCount,
+        schoolFinance: office.schoolFinance ?? null,
+        candidateIndex: idx,
+        totalCandidatesInSeat: trimmed.length,
+        isSeatOnlyCard: false,
+        candidateName: sc.name,
+        party: sc.party,
+        role: sc.role,
+        lastVotes: sc.lastVotes,
+        totalReceipts: fin?.total_receipts ?? null,
+        individualSharePct: indPct,
+        pacSupportSpend: fin?.pac_support_spend ?? 0,
+        pacOpposeSpend: fin?.pac_oppose_spend ?? 0,
+        attendancePct: att?.attendance_pct ?? null,
+        votesCast: att?.votes_cast ?? null,
+        totalVotesRecorded: att?.total_votes ?? null,
+        weeklyTownHallPledged: prof?.weekly_town_hall_pledged === 1,
+        workLogCount: wl?.n ?? 0,
+        contractSignedCount: signedCnt,
+        neighborDraftCount: dr?.n ?? 0,
+        topDemandId: topD?.id ?? null,
+        topDemandTitle: topD?.title ?? null,
+        recentVotes,
+      });
+    });
+  }
+
+  return c.json({ cards });
+});
+
+// Live AI Chat with ANY Politician / Seat grounded strictly in official D1 public records (Cloudflare Workers AI)
+app.post("/api/chat", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as {
+    card?: DeckCandidateCard;
+    messages?: ChatMessage[];
+    question?: string;
+    streetSummary?: string;
+  } | null;
+
+  if (!body?.card || !body.question?.trim()) {
+    return c.json({ error: "Select a candidate and enter a question." }, 400);
+  }
+
+  const card = body.card;
+  const question = body.question.trim().slice(0, 600);
+  const history = (body.messages || []).slice(-6);
+
+  // Pull live work logs & policy slate from D1 for maximum freshness
+  const [liveProf, workLogs, treasuryRow] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT policy_will_pass, policy_will_veto, weekly_town_hall_pledged, town_hall_schedule_url
+       FROM candidate_profiles_live WHERE office_key = ? AND candidate_name_norm = ? LIMIT 1`
+    )
+      .bind(card.officeKey, normName(card.candidateName))
+      .first<{
+        policy_will_pass: string | null;
+        policy_will_veto: string | null;
+        weekly_town_hall_pledged: number;
+        town_hall_schedule_url: string | null;
+      }>(),
+    c.env.DB.prepare(
+      `SELECT category, title, summary, work_date FROM candidate_work_logs
+       WHERE office_key = ? AND LOWER(candidate_name) = ? ORDER BY work_date DESC LIMIT 5`
+    )
+      .bind(card.officeKey, card.candidateName.toLowerCase())
+      .all<{ category: string; title: string; summary: string; work_date: string }>(),
+    c.env.DB.prepare(`SELECT value_json FROM civic_meta WHERE key = 'treasury_fy2026'`)
+      .first<{ value_json: string }>(),
+  ]);
+
+  const factLines: string[] = [
+    `Seat: ${card.officeLabel} (${card.jurisdictionName}, ${card.state} · Tier: ${card.tier})`,
+    card.isSeatOnlyCard
+      ? `Subject: Open local board briefing for ${card.jurisdictionName} (no individual candidate roster indexed yet)`
+      : `Candidate: ${card.candidateName} | Party: ${card.party} | Standing: ${card.role}`,
+  ];
+
+  if (body.streetSummary) factLines.push(`Voter Street Context: ${body.streetSummary}`);
+  if (card.marginVotes !== null) {
+    factLines.push(
+      `Last Election (${card.electionYear}): Margin of Victory = ${card.marginVotes.toLocaleString("en-US")} votes${card.marginPct ? ` (${card.marginPct}% spread)` : ""}`
+    );
+  }
+  if (card.lastVotes !== null) {
+    factLines.push(`Candidate Last Election Vote Count: ${card.lastVotes.toLocaleString("en-US")} votes`);
+  }
+  if (card.totalReceipts !== null) {
+    factLines.push(
+      `FEC 2026 Campaign Receipts: ${formatUsdCompact(card.totalReceipts)}${card.individualSharePct !== null ? ` (${card.individualSharePct}% from individual donors)` : ""}`
+    );
+  } else {
+    factLines.push(`FEC Campaign Receipts: Not a federal FEC 2026 filing (local/state office or unfiled).`);
+  }
+  const pacTot = Math.round((card.pacSupportSpend || 0) + (card.pacOpposeSpend || 0));
+  if (pacTot > 0) {
+    factLines.push(
+      `FEC 2026 Outside Super PAC Independent Ad Spend: ${formatUsdCompact(pacTot)} total (${formatUsdCompact(card.pacSupportSpend)} supporting, ${formatUsdCompact(card.pacOpposeSpend)} opposing)`
+    );
+  }
+  if (card.attendancePct !== null) {
+    factLines.push(
+      `119th Congress Official Floor Attendance: ${card.attendancePct}% (${card.votesCast}/${card.totalVotesRecorded} recorded roll-call votes)`
+    );
+  }
+  if (card.recentVotes && card.recentVotes.length > 0) {
+    factLines.push(
+      `Recent Official 119th Congress Roll-Call Votes:\n` +
+        card.recentVotes
+          .map((v) => `  - ${v.voteDate} ${v.billCode || ""}: ${v.title} -> VOTED ${v.vote}`)
+          .join("\n")
+    );
+  }
+  if (card.schoolFinance?.totalRevenue) {
+    const sf = card.schoolFinance;
+    factLines.push(
+      `Official NCES/Census FY${sf.financeYear || 2024} School District Budget (${sf.name}): Enrollment ${sf.enrollment?.toLocaleString("en-US") ?? "N/A"}, Total Revenue ${formatUsdCompact(sf.totalRevenue)}, Per-Pupil Spending $${sf.perPupilSpending?.toLocaleString("en-US") ?? "N/A"}`
+    );
+  }
+  if (card.tier === "national" && treasuryRow) {
+    const tr = JSON.parse(treasuryRow.value_json) as TreasurySnapshot;
+    factLines.push(
+      `Official FY${tr.fiscal_year} U.S. Treasury Context: Outlays ${formatUsdCompact(tr.fy_summary.outlays_usd)}, Receipts ${formatUsdCompact(tr.fy_summary.receipts_usd)}, Debt ${formatUsdCompact(tr.debt.total_public_debt_usd)}`
+    );
+  }
+  factLines.push(
+    `Weekly Open Town Hall Pledge on Senseocracy: ${
+      liveProf?.weekly_town_hall_pledged || card.weeklyTownHallPledged ? "COMMITTED" : "NOT YET COMMITTED"
+    }`
+  );
+  factLines.push(
+    `Public District Contract Signed on Senseocracy: ${
+      card.contractSignedCount > 0 ? `Signed ${card.contractSignedCount}/3 articles` : "NOT YET SIGNED"
+    }`
+  );
+  if (card.topDemandTitle) {
+    factLines.push(`Top Constituent Demand on This Seat: "${card.topDemandTitle}"`);
+  }
+  if (liveProf?.policy_will_pass) factLines.push(`Filed Policy To Pass: ${liveProf.policy_will_pass}`);
+  if (liveProf?.policy_will_veto) factLines.push(`Filed Policy To Veto/Oppose: ${liveProf.policy_will_veto}`);
+  if ((workLogs.results || []).length > 0) {
+    factLines.push(
+      `Pre-Election Public Work Items Logged on Senseocracy:\n` +
+        (workLogs.results || [])
+          .map((w) => `  - [${w.work_date}] ${w.title}: ${w.summary}`)
+          .join("\n")
+    );
+  } else {
+    factLines.push(`Pre-Election Public Work Items Logged on Senseocracy: 0 logged yet.`);
+  }
+
+  const systemPrompt = card.isSeatOnlyCard
+    ? `You are a sharp, plain-English civic briefing AI for Senseocracy helping a resident understand the local seat "${card.officeLabel}".
+Use ONLY the verified public facts below. Be concise (2-4 crisp sentences), honest, non-partisan, and practical. Never invent statistics, candidates, or budgets not listed below. If something is not in the public record below, say so plainly.
+
+VERIFIED PUBLIC RECORD:
+${factLines.join("\n")}`
+    : `You are an AI public-record simulation representing the public record of ${card.candidateName} (${card.party}, ${card.officeLabel}) on Senseocracy.
+Rules:
+1. Speak directly in first person ("In my public record...") OR candid Q&A style while staying 100% transparent if asked that you are an AI grounded strictly in official public records.
+2. Be crisp, human, and direct (2-4 punchy sentences max — never corporate PR fluff, never robotic essays).
+3. Cite ONLY the exact verified numbers, votes, FEC totals, PAC ads, and pledge status listed below. NEVER fabricate a bill vote, dollar amount, endorsement, or commitment that is not in the record below.
+4. If the user asks about a stance, vote, or commitment not recorded below (e.g., weekly town hall or a specific bill not listed), honestly acknowledge it is not yet on the public record and explain what they can demand via the District Contract.
+5. Stay fair, balanced, and non-defamatory across all political parties.
+
+VERIFIED PUBLIC RECORD:
+${factLines.join("\n")}`;
+
+  const llmMessages = [
+    { role: "system" as const, content: systemPrompt },
+    ...history.map((m) => ({ role: m.role, content: m.content.slice(0, 600) })),
+    { role: "user" as const, content: question },
+  ];
+
+  const extractText = (res: unknown): string | null => {
+    if (!res || typeof res !== "object") return null;
+    const obj = res as Record<string, unknown>;
+    if (typeof obj.response === "string" && obj.response.trim()) return obj.response.trim();
+    const choices = obj.choices as Array<{ message?: { content?: string } }> | undefined;
+    if (choices?.[0]?.message?.content?.trim()) return choices[0].message.content.trim();
+    return null;
+  };
+
+  let reply: string | null = null;
+  let modelUsed = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+
+  try {
+    const out = await c.env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
+      messages: llmMessages,
+      max_tokens: 240,
+      temperature: 0.45,
+    });
+    reply = extractText(out);
+  } catch (err) {
+    console.error(JSON.stringify({ event: "ai_primary_error", error: String(err) }));
+    try {
+      modelUsed = "@cf/meta/llama-3.1-8b-instruct-fast";
+      const out2 = await c.env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", {
+        messages: llmMessages,
+        max_tokens: 240,
+        temperature: 0.45,
+      });
+      reply = extractText(out2);
+    } catch (err2) {
+      console.error(JSON.stringify({ event: "ai_fallback_error", error: String(err2) }));
+    }
+  }
+
+  if (!reply) {
+    return c.json(
+      { error: "Live AI chat is temporarily unavailable. Please retry in a moment." },
+      503
+    );
+  }
+
+  return c.json({ reply, model: modelUsed });
 });
 
 export default app;
