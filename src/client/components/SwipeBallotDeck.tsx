@@ -11,6 +11,7 @@ import {
   Loader2,
   MessageCircle,
   RotateCcw,
+  Settings2,
   Star,
   X,
 } from "lucide-react";
@@ -27,6 +28,7 @@ import {
   formatUsdCompact,
   OFFICE_TYPE_LABEL,
 } from "../lib/api";
+import { haptic } from "../lib/native";
 import { CandidateAvatar } from "./CandidateAvatar";
 import { getFirstName, InlineCandidateChat } from "./InlineCandidateChat";
 
@@ -53,6 +55,7 @@ interface SwipeBallotDeckProps {
   onFinishBallot: () => void;
   onChangeAddress: () => void;
   onIncrementStreak: () => void;
+  onOpenInfo?: () => void;
 }
 
 interface HistoryEntry {
@@ -88,6 +91,7 @@ export function SwipeBallotDeck({
   onFinishBallot,
   onChangeAddress,
   onIncrementStreak,
+  onOpenInfo,
 }: SwipeBallotDeckProps) {
   // Group cards by officeKey
   const cardsByOffice = useMemo(() => {
@@ -251,11 +255,7 @@ export function SwipeBallotDeck({
     setFlyOutDir("right");
     setHistory((h) => [...h, { seatIndex, candidateOffset }]);
     onIncrementStreak();
-    try {
-      navigator.vibrate?.(12);
-    } catch {
-      // ignore
-    }
+    haptic("heavy");
 
     if (activeCard.isSeatOnlyCard) {
       onHoldOutSeat(currentOffice);
@@ -290,11 +290,7 @@ export function SwipeBallotDeck({
     setFlyOutDir("left");
     setHistory((h) => [...h, { seatIndex, candidateOffset }]);
     onIncrementStreak();
-    try {
-      navigator.vibrate?.(10);
-    } catch {
-      // ignore
-    }
+    haptic("medium");
 
     const hasMoreInSeat = !activeCard.isSeatOnlyCard && candidateOffset + 1 < seatCards.length;
     if (hasMoreInSeat) {
@@ -385,11 +381,7 @@ export function SwipeBallotDeck({
     setDragY(dy);
     if (!hapticFiredRef.current && Math.abs(dx) > 85) {
       hapticFiredRef.current = true;
-      try {
-        navigator.vibrate?.(8);
-      } catch {
-        // ignore
-      }
+      haptic("light");
     }
   }
 
@@ -397,9 +389,27 @@ export function SwipeBallotDeck({
     if (!isDragging || !pointerStartRef.current) return;
     const dt = Math.max(16, performance.now() - pointerStartRef.current.time);
     const dx = e.clientX - pointerStartRef.current.x;
+    const dy = e.clientY - pointerStartRef.current.y;
     const velocity = dx / dt; // px per ms
     setIsDragging(false);
     pointerStartRef.current = null;
+
+    // Clean Tinder tap-zone switch on upper photo (left = 3 Causes, right = Stats)
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8 && dt < 280) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+      const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
+      if (relY < 0.62) {
+        setMobileCardTab((prev) => {
+          const next = relX >= 0.5 ? "stats" : "policies";
+          if (next !== prev) haptic("selection");
+          return next;
+        });
+      }
+      setDragX(0);
+      setDragY(0);
+      return;
+    }
 
     if (dx > 85 || (dx > 45 && velocity > 0.45)) {
       commitDraft();
@@ -498,6 +508,19 @@ export function SwipeBallotDeck({
             >
               <LayoutList className="h-4 w-4" />
             </button>
+            {onOpenInfo && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptic("selection");
+                  onOpenInfo();
+                }}
+                aria-label="Settings and privacy"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F4F7FB] border border-[#DCE4F0] text-[#475B78] cursor-pointer"
+              >
+                <Settings2 className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </div>
 

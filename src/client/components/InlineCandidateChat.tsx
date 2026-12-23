@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, Send } from "lucide-react";
+import { Check, Flag, Loader2, Send } from "lucide-react";
 import type { ChatMessage, DeckCandidateCard } from "../../shared/types";
-import { chatWithPolitician, formatNum, formatUsdCompact } from "../lib/api";
+import { chatWithPolitician, formatNum, formatUsdCompact, reportContent } from "../lib/api";
+import { haptic } from "../lib/native";
 import { CandidateAvatar } from "./CandidateAvatar";
 
 interface InlineCandidateChatProps {
@@ -74,6 +75,25 @@ function buildQuickQuestions(card: DeckCandidateCard, compact: boolean): string[
   return compact ? all.slice(0, 2) : all;
 }
 
+function buildFollowUpQuestions(card: DeckCandidateCard, asked: Set<string>): string[] {
+  const pool: string[] = card.isSeatOnlyCard
+    ? [
+        "How do neighbors hold this board accountable?",
+        "What's the biggest budget tradeoff here?",
+        "How few votes swing a local board election?",
+      ]
+    : [
+        card.recentVotes.length > 0
+          ? `Explain your ${card.recentVotes[0].vote} vote on ${card.recentVotes[0].billCode || "your recent bill"}`
+          : "What's the toughest tradeoff of your #1 policy?",
+        "Will you sign our 3-article District Contract?",
+        card.topPolicies[1]
+          ? `What's your plan for "${card.topPolicies[1].slice(0, 38)}"?`
+          : "Why shouldn't voters hold out on this seat?",
+      ];
+  return pool.filter((q) => !asked.has(q.toLowerCase())).slice(0, 2);
+}
+
 export function InlineCandidateChat({
   card,
   streetSummary,
@@ -92,6 +112,7 @@ export function InlineCandidateChat({
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [flaggedMap, setFlaggedMap] = useState<Record<string, "sending" | "done">>({});
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -111,10 +132,21 @@ export function InlineCandidateChat({
     }
   }, [messages, sending]);
 
+  const askedSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const m of messages) {
+      if (m.role === "user") s.add(m.content.trim().toLowerCase());
+    }
+    return s;
+  }, [messages]);
+
+  const followUps = useMemo(() => buildFollowUpQuestions(card, askedSet), [card, askedSet]);
+
   async function sendQuestion(rawQuestion: string) {
     const q = rawQuestion.trim();
     if (!q || sending) return;
 
+    haptic("selection");
     const prior = messages;
     const nextWithUser: ChatMessage[] = [...prior, { role: "user", content: q }];
     setMessages(nextWithUser);
@@ -140,6 +172,31 @@ export function InlineCandidateChat({
       setError(err instanceof Error ? err.message : "Could not reach live chat right now.");
     } finally {
       setSending(false);
+    }
+  }
+
+  async function handleReportReply(idx: number, replyText: string) {
+    const key = `${card.id}::${idx}`;
+    if (flaggedMap[key]) return;
+    setFlaggedMap((prev) => ({ ...prev, [key]: "sending" }));
+    const prevUserMsg = messages[idx - 1]?.role === "user" ? messages[idx - 1].content : null;
+    try {
+      await reportContent({
+        contentType: "ai_chat_reply",
+        officeKey: card.officeKey,
+        subjectName: card.candidateName,
+        reportedText: replyText,
+        contextText: prevUserMsg,
+        reason: "inaccurate",
+      });
+      haptic("success");
+      setFlaggedMap((prev) => ({ ...prev, [key]: "done" }));
+    } catch {
+      setFlaggedMap((prev) => {
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
     }
   }
 
@@ -171,7 +228,7 @@ export function InlineCandidateChat({
               <span className="h-2 w-2 shrink-0 rounded-full bg-[#34D399]" title="Live" />
             </div>
             <div className="truncate font-mono-num text-[10px] font-semibold text-[#93C5FD]">
-              AI twin · grounded in real public record &amp; votes
+              AI simulation · grounded in real public record &amp; votes
             </div>
           </div>
         </div>
@@ -190,6 +247,8 @@ export function InlineCandidateChat({
       >
         {messages.map((m, idx) => {
           const isUser = m.role === "user";
+          const flagKey = `${card.id}::${idx}`;
+          const flagStatus = flaggedMap[flagKey];
           return (
             <div
               key={idx}
@@ -204,14 +263,36 @@ export function InlineCandidateChat({
                   className="h-7 w-7 mb-0.5"
                 />
               )}
-              <div
-                className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed shadow-2xs ${
-                  isUser
-                    ? "bg-[#2563EB] text-white font-semibold rounded-br-sm"
-                    : "bg-white text-[#0B1F3A] border border-[#DCE4F0] font-medium rounded-bl-sm"
-                }`}
-              >
-                <div className="whitespace-pre-wrap">{m.content}</div>
+              <div className="max-w-[85%]">
+                <div
+                  className={`rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed shadow-2xs ${
+                    isUser
+                      ? "bg-[#2563EB] text-white font-semibold rounded-br-sm"
+                      : "bg-white text-[#0B1F3A] border border-[#DCE4F0] font-medium rounded-bl-sm"
+                  }`}
+                >
+                  <div className="whitespace-pre-wrap">{m.content}</div>
+                </div>
+                {!isUser && idx > 0 && (
+                  <div className="mt-1 pl-1">
+                    {flagStatus === "done" ? (
+                      <span className="inline-flex items-center gap-1 font-mono-num text-[10px] font-semibold text-[#1D4ED8]">
+                        <Check className="h-3 w-3" />
+                        Flagged for review
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={flagStatus === "sending"}
+                        onClick={() => void handleReportReply(idx, m.content)}
+                        className="inline-flex items-center gap-1 font-mono-num text-[10px] font-semibold text-[#8295B0] hover:text-[#E11D48] transition cursor-pointer"
+                      >
+                        <Flag className="h-2.5 w-2.5" />
+                        {flagStatus === "sending" ? "Reporting…" : "Report AI reply"}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           );
@@ -232,8 +313,8 @@ export function InlineCandidateChat({
           </div>
         )}
 
-        {/* Tap-to-Ask Chips */}
-        {messages.length <= 2 && !sending && (
+        {/* Initial Tap-to-Ask Chips OR Smart Follow-Up Chips after AI replies */}
+        {!sending && messages.length <= 2 && (
           <div className="pt-1 flex flex-wrap gap-1.5">
             {quickQuestions.map((q) => (
               <button
@@ -241,6 +322,21 @@ export function InlineCandidateChat({
                 type="button"
                 onClick={() => void sendQuestion(q)}
                 className="rounded-full bg-white border border-[#BFDBFE] px-3 py-1.5 text-left text-[11px] font-bold text-[#1D4ED8] transition hover:border-[#2563EB] hover:bg-[#EFF6FF] cursor-pointer shadow-2xs"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!sending && !compact && messages.length >= 3 && followUps.length > 0 && (
+          <div className="pt-1 flex flex-wrap gap-1.5">
+            {followUps.map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => void sendQuestion(q)}
+                className="rounded-full bg-white border border-[#DCE4F0] px-3 py-1 text-left text-[11px] font-bold text-[#475B78] transition hover:border-[#2563EB] hover:bg-[#EFF6FF] hover:text-[#1D4ED8] cursor-pointer"
               >
                 {q}
               </button>

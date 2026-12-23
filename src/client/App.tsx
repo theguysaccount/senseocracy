@@ -25,6 +25,7 @@ import {
   saveDraftPick,
   saveLocalDraftPicks,
 } from "./lib/api";
+import { publicUrl } from "./lib/native";
 import { TopNav } from "./components/TopNav";
 import { AddressHero } from "./components/AddressHero";
 import { SwipeBallotDeck } from "./components/SwipeBallotDeck";
@@ -63,6 +64,9 @@ const LeverageRadar = lazy(() =>
 const MechanismView = lazy(() =>
   import("./components/MechanismView").then((m) => ({ default: m.MechanismView }))
 );
+const AppInfoSheet = lazy(() =>
+  import("./components/AppInfoSheet").then((m) => ({ default: m.AppInfoSheet }))
+);
 
 type StreetMode = "swipe" | "complete" | "list";
 
@@ -75,7 +79,9 @@ function LazyFallback() {
 }
 
 export function App() {
-  const sessionToken = useMemo(() => getSessionToken(), []);
+  // Anonymous on-device session ID (state, so "Clear My Data" can rotate it without a reload)
+  const [sessionToken, setSessionToken] = useState(() => getSessionToken());
+  const [showInfoSheet, setShowInfoSheet] = useState(false);
 
   const [activeView, setActiveView] = useState<"power-map" | "radar" | "mechanism" | "roster">(
     "power-map"
@@ -340,6 +346,20 @@ export function App() {
     setStreetMode("swipe");
   }
 
+  // Server rows + device storage were just erased (AppInfoSheet): drop every in-memory trace too.
+  function handleDataCleared() {
+    setDraftPicks({});
+    setStreakCount(0);
+    setChatState(null);
+    setBriefDemand(null);
+    setVerifyDemand(null);
+    setShareState(null);
+    setShowRosterModal(false);
+    handleResetAddress();
+    setActiveView("power-map");
+    setSessionToken(getSessionToken());
+  }
+
   // On mobile, Swipe Mode is a true full-bleed 100dvh native Tinder experience (hides TopNav & Footer on < lg)
   const isMobileFullScreenSwipe =
     activeView === "power-map" && Boolean(powerMap) && !selectedOffice && streetMode === "swipe";
@@ -366,6 +386,7 @@ export function App() {
               setShowRosterModal(true);
             }
           }}
+          onOpenInfo={() => setShowInfoSheet(true)}
         />
       </div>
 
@@ -425,6 +446,7 @@ export function App() {
                 }}
                 onChangeAddress={handleResetAddress}
                 onIncrementStreak={() => setStreakCount((n) => n + 1)}
+                onOpenInfo={() => setShowInfoSheet(true)}
               />
             )}
 
@@ -643,6 +665,14 @@ export function App() {
             picks={streetDraftPicks}
             onUpdatePickReason={handleUpdatePickReason}
             onClose={() => setShowRosterModal(false)}
+          />
+        )}
+
+        {showInfoSheet && (
+          <AppInfoSheet
+            localPickCount={Object.keys(draftPicks).length}
+            onClose={() => setShowInfoSheet(false)}
+            onDataCleared={handleDataCleared}
           />
         )}
       </Suspense>

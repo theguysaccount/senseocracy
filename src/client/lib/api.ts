@@ -18,6 +18,10 @@ import type {
 
 const SESSION_KEY = "senseocracy_session_token_v1";
 const ROSTER_LOCAL_KEY = "senseocracy_draft_roster_v1";
+const REF_KEY = "senseocracy_ref_by";
+const LOCAL_KEY_PREFIX = "senseocracy_";
+
+export const SUPPORT_EMAIL = "support@senseocracy.org";
 
 export function getSessionToken(): string {
   try {
@@ -36,10 +40,10 @@ export function getStoredRefCode(): string | null {
     const params = new URLSearchParams(window.location.search);
     const ref = params.get("ref");
     if (ref) {
-      localStorage.setItem("senseocracy_ref_by", ref);
+      localStorage.setItem(REF_KEY, ref);
       return ref;
     }
-    return localStorage.getItem("senseocracy_ref_by");
+    return localStorage.getItem(REF_KEY);
   } catch {
     return null;
   }
@@ -224,6 +228,99 @@ export function publishSharedRoster(payload: {
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+// ---------------------------------------------------------------------------
+// Store compliance: content reporting + in-app data deletion
+// ---------------------------------------------------------------------------
+
+export type ContentReportReason =
+  | "inaccurate"
+  | "offensive"
+  | "impersonation"
+  | "harmful"
+  | "other"
+  | "unspecified";
+
+/** Flag an AI reply (or other in-app content) for human review. */
+export function reportContent(payload: {
+  contentType?: "ai_chat_reply" | "shared_roster" | "user_content" | "other";
+  officeKey?: string | null;
+  subjectName?: string | null;
+  reportedText: string;
+  contextText?: string | null;
+  reason?: ContentReportReason;
+  details?: string | null;
+  model?: string | null;
+}): Promise<{ ok: boolean; id: string; stored: boolean }> {
+  let sessionToken: string | undefined;
+  try {
+    sessionToken = localStorage.getItem(SESSION_KEY) || undefined;
+  } catch {
+    sessionToken = undefined;
+  }
+  return apiFetch("/api/report-content", {
+    method: "POST",
+    body: JSON.stringify({ ...payload, sessionToken }),
+  });
+}
+
+/** Number of items Senseocracy currently keeps in this device's storage (for the settings sheet). */
+export function countLocalDataKeys(): number {
+  try {
+    let n = 0;
+    for (let i = 0; i < localStorage.length; i++) {
+      if (localStorage.key(i)?.startsWith(LOCAL_KEY_PREFIX)) n++;
+    }
+    return n;
+  } catch {
+    return 0;
+  }
+}
+
+function clearLocalData(): void {
+  for (const store of [() => localStorage, () => sessionStorage]) {
+    try {
+      const s = store();
+      const doomed: string[] = [];
+      for (let i = 0; i < s.length; i++) {
+        const k = s.key(i);
+        if (k && k.startsWith(LOCAL_KEY_PREFIX)) doomed.push(k);
+      }
+      for (const k of doomed) s.removeItem(k);
+    } catch {
+      // Storage unavailable (private mode) — nothing to clear.
+    }
+  }
+}
+
+/**
+ * "Clear My Local & Session Data": deletes this session's server-side rows, then wipes everything
+ * Senseocracy stored on the device. Server first — if it fails we keep the local token so the
+ * user can retry instead of orphaning undeletable rows.
+ */
+export async function clearAllUserData(): Promise<{
+  draftPicks: number;
+  briefCompletions: number;
+}> {
+  let token: string | null = null;
+  try {
+    token = localStorage.getItem(SESSION_KEY);
+  } catch {
+    token = null;
+  }
+
+  let deleted = { draftPicks: 0, briefCompletions: 0 };
+  if (token) {
+    const res = await apiFetch<{
+      ok: boolean;
+      deleted: { draftPicks: number; briefCompletions: number };
+    }>(`/api/session/${encodeURIComponent(token)}`, { method: "DELETE" });
+    deleted = res.deleted;
+  }
+
+  clearLocalData();
+  return deleted;
 }
 
 export function fetchSharedRoster(slug: string): Promise<{ roster: SharedRoster }> {

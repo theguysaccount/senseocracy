@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, Download, Loader2, Star, X } from "lucide-react";
+import { Check, Copy, Download, Loader2, Share2, Star, X } from "lucide-react";
 import type { GeocodedLocation, RosterPick } from "../../shared/types";
 import { OFFICE_TYPE_LABEL, publishSharedRoster } from "../lib/api";
+import {
+  canvasToPngFile,
+  haptic,
+  hasShareSheet,
+  publicHost,
+  publicOrigin,
+  shareContent,
+} from "../lib/native";
 
 interface RosterShareModalProps {
   location: GeocodedLocation;
@@ -46,8 +54,8 @@ export function RosterShareModal({
     : `${location.countyName || location.stateName}, ${location.state}`;
 
   const shareUrl = publishedSlug
-    ? `${window.location.origin}/?roster=${publishedSlug}`
-    : window.location.origin;
+    ? `${publicOrigin()}/?roster=${publishedSlug}`
+    : publicOrigin();
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -171,7 +179,7 @@ export function RosterShareModal({
     );
     ctx.fillStyle = "#0B1F3A";
     ctx.textAlign = "right";
-    ctx.fillText(window.location.host, W - 74, 572);
+    ctx.fillText(publicHost(), W - 74, 572);
     ctx.textAlign = "left";
   }, [authorName, headlineNote, picks, cityLabel, publishedSlug]);
 
@@ -210,12 +218,23 @@ export function RosterShareModal({
   }
 
   async function handleCopyLink() {
-    try {
-      await navigator.clipboard.writeText(shareUrl);
+    const file = canvasRef.current
+      ? await canvasToPngFile(
+          canvasRef.current,
+          `senseocracy-ballot-${(publishedSlug || location.state).toLowerCase()}.png`
+        )
+      : null;
+    const outcome = await shareContent({
+      title: `${authorName.trim() ? `${authorName.trim()}'s` : "My"} Ballot Roster · Senseocracy`,
+      text: `Here is who I drafted for ${cityLabel} on real public records:`,
+      url: shareUrl,
+      dialogTitle: "Share Ballot Roster",
+      ...(file ? { files: [file] } : {}),
+    });
+    if (outcome === "shared" || outcome === "copied") {
+      haptic("success");
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Ignore clipboard failure
     }
   }
 
@@ -378,8 +397,20 @@ export function RosterShareModal({
                   onClick={() => void handleCopyLink()}
                   className="btn-arcade-blue inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-[13px] font-extrabold cursor-pointer"
                 >
-                  {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                  {copied ? "Link Copied!" : "Copy Link for Group Chat"}
+                  {copied ? (
+                    <Check className="h-4 w-4" />
+                  ) : hasShareSheet() ? (
+                    <Share2 className="h-4 w-4" />
+                  ) : (
+                    <Copy className="h-4 w-4" />
+                  )}
+                  {copied
+                    ? hasShareSheet()
+                      ? "Shared!"
+                      : "Link Copied!"
+                    : hasShareSheet()
+                      ? "Share to Group Chat"
+                      : "Copy Link for Group Chat"}
                 </button>
               </div>
             </div>

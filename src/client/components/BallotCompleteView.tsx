@@ -192,7 +192,7 @@ export function BallotCompleteView({
                     return (
                       <div
                         key={office.officeKey}
-                        className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-white border-2 border-[#DCE4F0] p-4 shadow-2xs transition hover:border-[#2563EB]/50"
+                        className="flex flex-col gap-3 rounded-2xl bg-white border-2 border-[#DCE4F0] p-4 shadow-2xs transition hover:border-[#2563EB]/50 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
                       >
                         <div className="flex items-center gap-3.5 min-w-0 flex-1">
                           {chatCard && (

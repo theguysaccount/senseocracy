@@ -26,6 +26,7 @@ import type {
   VoterLinks,
   WorkLogCategory,
 } from "../shared/types";
+import { renderPrivacyPage, renderSupportPage, renderTermsPage } from "./legal";
 
 interface WorkerEnv extends Env {
   TWILIO_ACCOUNT_SID?: string;
@@ -3748,6 +3749,205 @@ ${factLines.join("\n")}`;
   }
 
   return c.json({ reply, model: modelUsed });
+});
+
+// ============================================================================
+// APP STORE / GOOGLE PLAY COMPLIANCE
+// ============================================================================
+
+// Public legal & support pages (200 OK, no login). Routed to the Worker via
+// `assets.run_worker_first` in wrangler.jsonc so the SPA fallback never shadows them.
+const LEGAL_PAGES: Record<string, () => string> = {
+  "/privacy": renderPrivacyPage,
+  "/terms": renderTermsPage,
+  "/support": renderSupportPage,
+};
+for (const [path, render] of Object.entries(LEGAL_PAGES)) {
+  app.get(path, (c) => {
+    c.header("Cache-Control", "public, max-age=600, s-maxage=3600");
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+    return c.html(render());
+  });
+}
+
+const CONTENT_REPORT_TYPES = new Set(["ai_chat_reply", "shared_roster", "user_content", "other"]);
+const CONTENT_REPORT_REASONS = new Set([
+  "inaccurate",
+  "offensive",
+  "impersonation",
+  "harmful",
+  "other",
+  "unspecified",
+]);
+
+const CONTENT_REPORTS_DDL = `CREATE TABLE IF NOT EXISTS content_reports (
+  id TEXT PRIMARY KEY,
+  session_hash TEXT,
+  content_type TEXT NOT NULL DEFAULT 'ai_chat_reply',
+  office_key TEXT,
+  subject_name TEXT,
+  reported_text TEXT NOT NULL,
+  context_text TEXT,
+  reason TEXT NOT NULL DEFAULT 'unspecified',
+  details TEXT,
+  model TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'reviewed', 'actioned', 'dismissed')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`;
+
+function isValidSessionToken(token: string | undefined | null): token is string {
+  return typeof token === "string" && /^[A-Za-z0-9_-]{16,128}$/.test(token);
+}
+
+function isMissingTableError(err: unknown): boolean {
+  return /no such table/i.test(String(err));
+}
+
+// Flag an AI reply (or other in-app content) for human review.
+// Apple App Review 1.2 + Google Play AI-Generated Content policy: in-app reporting without leaving the app.
+app.post("/api/report-content", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as {
+    sessionToken?: string;
+    contentType?: string;
+    officeKey?: string;
+    subjectName?: string;
+    reportedText?: string;
+    contextText?: string;
+    reason?: string;
+    details?: string;
+    model?: string;
+  } | null;
+
+  const reportedText = body?.reportedText?.trim();
+  if (!reportedText) {
+    return c.json({ error: "Nothing to report — the flagged content was empty." }, 400);
+  }
+
+  const sessionHash = isValidSessionToken(body?.sessionToken)
+    ? await sha256Hex(body.sessionToken)
+    : null;
+  const contentType =
+    body?.contentType && CONTENT_REPORT_TYPES.has(body.contentType)
+      ? body.contentType
+      : "ai_chat_reply";
+  const reason =
+    body?.reason && CONTENT_REPORT_REASONS.has(body.reason) ? body.reason : "unspecified";
+
+  const id = crypto.randomUUID();
+  const bindings = [
+    id,
+    sessionHash,
+    contentType,
+    body?.officeKey ? String(body.officeKey).slice(0, 120) : null,
+    body?.subjectName ? String(body.subjectName).trim().slice(0, 160) : null,
+    reportedText.slice(0, 2000),
+    body?.contextText ? String(body.contextText).trim().slice(0, 800) : null,
+    reason,
+    body?.details ? String(body.details).trim().slice(0, 500) : null,
+    body?.model ? String(body.model).slice(0, 80) : null,
+  ];
+
+  const insert = () =>
+    c.env.DB.prepare(
+      `INSERT INTO content_reports (
+         id, session_hash, content_type, office_key, subject_name,
+         reported_text, context_text, reason, details, model
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(...bindings)
+      .run();
+
+  try {
+    // Light abuse guard: one anonymous session cannot flood the review queue.
+    if (sessionHash) {
+      const recent = await c.env.DB.prepare(
+        `SELECT COUNT(*) AS n FROM content_reports
+         WHERE session_hash = ? AND created_at > datetime('now', '-1 hour')`
+      )
+        .bind(sessionHash)
+        .first<{ n: number }>();
+      if ((recent?.n ?? 0) >= 30) {
+        return c.json(
+          { error: "You've sent a lot of reports this hour. Email support@senseocracy.org for anything urgent." },
+          429
+        );
+      }
+    }
+    await insert();
+  } catch (err) {
+    let stored = false;
+    if (isMissingTableError(err)) {
+      // Migration 0006 not applied yet: create the table on the fly so no report is ever dropped.
+      try {
+        await c.env.DB.prepare(CONTENT_REPORTS_DDL).run();
+        await insert();
+        stored = true;
+      } catch (err2) {
+        console.error(JSON.stringify({ event: "content_report_bootstrap_error", error: String(err2) }));
+      }
+    } else {
+      console.error(JSON.stringify({ event: "content_report_insert_error", error: String(err) }));
+    }
+    if (!stored) {
+      // Last resort: keep the report in structured Worker logs for manual review.
+      console.warn(
+        JSON.stringify({
+          event: "content_report_fallback_log",
+          id,
+          contentType,
+          reason,
+          officeKey: bindings[3],
+          subjectName: bindings[4],
+          reportedText: bindings[5],
+          contextText: bindings[6],
+          details: bindings[8],
+        })
+      );
+      return c.json({ ok: true, id, stored: false }, 202);
+    }
+  }
+
+  return c.json({ ok: true, id, stored: true }, 201);
+});
+
+// In-app data deletion (Apple 5.1.1(v) / Google Play Data Deletion): erase everything the server
+// holds for an anonymous session. The token itself is the only credential; it never leaves the device otherwise.
+app.delete("/api/session/:token", async (c) => {
+  const token = c.req.param("token");
+  if (!isValidSessionToken(token)) {
+    return c.json({ error: "Invalid session token." }, 400);
+  }
+  const sessionHash = await sha256Hex(token);
+
+  const [picks, briefs] = await c.env.DB.batch([
+    c.env.DB.prepare(`DELETE FROM seat_draft_picks WHERE session_hash = ?`).bind(sessionHash),
+    c.env.DB.prepare(`DELETE FROM brief_completions WHERE session_token = ?`).bind(token),
+  ]);
+
+  // Detach (not destroy) moderation reports so flagged AI output still gets reviewed.
+  let reportsDetached = 0;
+  try {
+    const res = await c.env.DB.prepare(
+      `UPDATE content_reports SET session_hash = NULL WHERE session_hash = ?`
+    )
+      .bind(sessionHash)
+      .run();
+    reportsDetached = res.meta?.changes ?? 0;
+  } catch (err) {
+    if (!isMissingTableError(err)) {
+      console.error(JSON.stringify({ event: "session_delete_reports_error", error: String(err) }));
+    }
+  }
+
+  return c.json({
+    ok: true,
+    deleted: {
+      draftPicks: picks.meta?.changes ?? 0,
+      briefCompletions: briefs.meta?.changes ?? 0,
+      reportsDetached,
+    },
+  });
 });
 
 export default app;

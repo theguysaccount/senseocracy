@@ -1,0 +1,16 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appIDs": ["5QMB557HZM.org.senseocracy.app"],
+        "components": [
+          { "/": "/*", "comment": "Universal links for Senseocracy ballot rosters and street decks" }
+        ]
+      }
+    ]
+  },
+  "webcredentials": {
+    "apps": ["5QMB557HZM.org.senseocracy.app"]
+  }
+}

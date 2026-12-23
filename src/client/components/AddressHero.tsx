@@ -93,15 +93,15 @@ export function AddressHero({
   }, [specimen]);
 
   return (
-    <div className="neo-patriotic-bg">
+    <div className="neo-patriotic-bg overflow-x-hidden">
       <div className="mx-auto max-w-6xl px-4 sm:px-8">
         {/* HERO: Neo-Modern Gamified Red, White & Blue Front Page */}
         <section className="grid gap-8 pt-5 pb-12 sm:pt-8 lg:grid-cols-12 lg:items-start lg:gap-10 lg:pt-12 lg:pb-18">
           {/* Left Column: Simple Hook + Street Input */}
-          <div className="lg:col-span-6 lg:pt-4">
-            <div className="inline-flex items-center gap-2 rounded-full bg-white border-2 border-[#DCE4F0] px-3 py-1 shadow-sm">
-              <span className="flex h-2 w-2 rounded-full bg-[#E11D48]" />
-              <span className="font-mono-num text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.12em] text-[#0B1F3A]">
+          <div className="min-w-0 lg:col-span-6 lg:pt-4">
+            <div className="inline-flex max-w-full items-center gap-2 rounded-full bg-white border-2 border-[#DCE4F0] px-3 py-1 shadow-sm">
+              <span className="flex h-2 w-2 shrink-0 rounded-full bg-[#E11D48]" />
+              <span className="font-mono-num text-[9.5px] sm:text-[11px] font-bold uppercase tracking-[0.06em] sm:tracking-[0.12em] text-[#0B1F3A] truncate">
                 Local · State · Federal · Official Public Records
               </span>
             </div>
@@ -203,7 +203,7 @@ export function AddressHero({
           </div>
 
           {/* Right Column: LIVE PHOTO CARD + 3 POLICIES + ALREADY-OPEN "TALK TO AI THEM" */}
-          <div className="lg:col-span-6 space-y-3.5">
+          <div className="min-w-0 lg:col-span-6 space-y-3.5">
             {/* Live Photo Specimen Card */}
             <div className="overflow-hidden rounded-3xl bg-white border-2 border-[#0B1F3A] shadow-[0_20px_48px_rgba(11,31,58,0.14)]">
               {/* Top Portrait Banner + Identity */}

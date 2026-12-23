@@ -7,3 +7,13 @@ seed_finance/*.sql
 scripts/seed-*.sql
 *.log
 .DS_Store
+*.p12
+*.mobileprovision
+*.ipa
+*.aab
+android/local.properties
+android/.gradle/
+android/app/build/
+android/build/
+ios/App/Pods/
+ios/DerivedData/
