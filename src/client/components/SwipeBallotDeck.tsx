@@ -461,8 +461,10 @@ export function SwipeBallotDeck({
       {/* MOBILE TINDER EXPERIENCE (< lg): FULL-SCREEN 100dvh NATIVE SWIPE APP  */}
       {/* ===================================================================== */}
       <div className="lg:hidden flex flex-col h-[100dvh] overflow-hidden bg-[#F4F7FB]">
-        {/* Thin Patriotic Top Crown */}
-        <div className="h-[3px] w-full patriotic-stripe shrink-0" />
+        {/* Safe-area top fill + Thin Patriotic Top Crown */}
+        <div className="bg-white pt-[env(safe-area-inset-top)] shrink-0">
+          <div className="h-[3px] w-full patriotic-stripe" />
+        </div>
 
         {/* 1. Native Mobile Top Bar */}
         <div className="flex items-center justify-between gap-2 px-3.5 py-2 shrink-0 bg-white border-b border-[#DCE4F0]">
