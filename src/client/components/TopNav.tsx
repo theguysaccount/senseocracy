@@ -57,11 +57,11 @@ export function TopNav({
         </button>
 
         {/* Center / Right Navigation Pills */}
-        <nav className="flex items-center gap-1.5 sm:gap-2 text-[13px] font-semibold">
+        <nav className="flex items-center gap-1.5 sm:gap-2 text-[12px] sm:text-[13px] font-semibold shrink-0">
           <button
             type="button"
             onClick={() => onChangeView("power-map")}
-            className={`rounded-full px-3.5 py-1.5 transition cursor-pointer ${
+            className={`whitespace-nowrap rounded-full px-3 sm:px-3.5 py-1.5 transition cursor-pointer ${
               activeView === "power-map"
                 ? "bg-[#0B1F3A] text-white shadow-sm"
                 : "text-[#475B78] hover:bg-[#EEF3FA] hover:text-[#0B1F3A]"
@@ -72,7 +72,7 @@ export function TopNav({
           <button
             type="button"
             onClick={() => onChangeView("radar")}
-            className={`rounded-full px-3.5 py-1.5 transition cursor-pointer ${
+            className={`whitespace-nowrap rounded-full px-2.5 sm:px-3.5 py-1.5 transition cursor-pointer ${
               activeView === "radar"
                 ? "bg-[#0B1F3A] text-white shadow-sm"
                 : "text-[#475B78] hover:bg-[#EEF3FA] hover:text-[#0B1F3A]"

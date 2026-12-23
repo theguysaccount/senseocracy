@@ -8,6 +8,7 @@ import type {
   CongressVoteRecord,
   DeckCandidateCard,
   FogPoint,
+  FrontPageBootstrap,
   GeocodedLocation,
   HealthStats,
   OfficeDetailResponse,
@@ -233,7 +234,79 @@ function pickGeo(
   return null;
 }
 
-async function geocodeAddress(address: string): Promise<GeocodedLocation | null> {
+// Fast in-isolate + Cloudflare Edge Cache helpers (zero extra infra cost)
+interface MemEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+const MEM_CACHE = new Map<string, MemEntry<unknown>>();
+
+function memGet<T>(key: string): T | null {
+  const hit = MEM_CACHE.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    MEM_CACHE.delete(key);
+    return null;
+  }
+  return hit.value as T;
+}
+
+function memSet<T>(key: string, value: T, ttlSeconds: number): void {
+  if (MEM_CACHE.size > 250) {
+    const firstKey = MEM_CACHE.keys().next().value;
+    if (firstKey) MEM_CACHE.delete(firstKey);
+  }
+  MEM_CACHE.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
+}
+
+async function edgeGetJson<T>(cacheKeyUrl: string): Promise<T | null> {
+  const m = memGet<T>(cacheKeyUrl);
+  if (m !== null) return m;
+  try {
+    const cache = (caches as unknown as { default?: Cache }).default;
+    if (!cache) return null;
+    const match = await cache.match(new Request(cacheKeyUrl));
+    if (!match) return null;
+    const parsed = (await match.json()) as T;
+    memSet(cacheKeyUrl, parsed, 90);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function edgePutJson<T>(
+  cacheKeyUrl: string,
+  data: T,
+  ttlSeconds: number,
+  waitUntil?: (p: Promise<unknown>) => void
+): void {
+  memSet(cacheKeyUrl, data, Math.min(ttlSeconds, 180));
+  try {
+    const cache = (caches as unknown as { default?: Cache }).default;
+    if (!cache) return;
+    const res = new Response(JSON.stringify(data), {
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": `public, max-age=${ttlSeconds}`,
+      },
+    });
+    const p = cache.put(new Request(cacheKeyUrl), res).catch(() => {});
+    if (waitUntil) waitUntil(p);
+  } catch {
+    // ignore cache errors in local dev
+  }
+}
+
+async function geocodeAddress(
+  address: string,
+  waitUntil?: (p: Promise<unknown>) => void
+): Promise<GeocodedLocation | null> {
+  const normAddr = address.trim().toLowerCase().replace(/\s+/g, " ");
+  const cacheUrl = `https://cache.senseocracy.internal/geo/v1/${encodeURIComponent(normAddr)}`;
+  const cached = await edgeGetJson<GeocodedLocation>(cacheUrl);
+  if (cached) return cached;
+
   const params = new URLSearchParams({
     address: address.trim(),
     benchmark: "Public_AR_Current",
@@ -284,7 +357,7 @@ async function geocodeAddress(address: string): Promise<GeocodedLocation | null>
   const rawSldu = slduGeo?.SLDU || slduGeo?.GEOID?.slice(2) || "";
   const rawSldl = sldlGeo?.SLDL || sldlGeo?.GEOID?.slice(2) || "";
 
-  return {
+  const loc: GeocodedLocation = {
     matchedAddress: match.matchedAddress,
     lat: match.coordinates.y,
     lng: match.coordinates.x,
@@ -303,6 +376,8 @@ async function geocodeAddress(address: string): Promise<GeocodedLocation | null>
     tractGeoid: tractGeo?.GEOID || null,
     tractName: tractGeo?.NAME || null,
   };
+  edgePutJson(cacheUrl, loc, 86400, waitUntil);
+  return loc;
 }
 
 interface ContestRow {
@@ -722,11 +797,77 @@ const app = new Hono<{ Bindings: WorkerEnv }>();
 
 app.use("/api/*", async (c, next) => {
   await next();
-  c.header("Cache-Control", "no-store");
+  if (!c.res.headers.has("Cache-Control")) {
+    c.header("Cache-Control", "no-store");
+  }
 });
 
-app.get("/api/health", async (c) => {
-  const db = c.env.DB;
+// Edge-cached portrait proxy: eliminates slow state-legislature servers & extra TLS handshakes (7-day CDN cache)
+app.get("/api/img", async (c) => {
+  const raw = c.req.query("u") || "";
+  let target: URL;
+  try {
+    target = new URL(raw);
+  } catch {
+    return c.text("Invalid URL", 400);
+  }
+  if (target.protocol !== "https:" && target.protocol !== "http:") {
+    return c.text("Invalid protocol", 400);
+  }
+  const host = target.hostname.toLowerCase();
+  if (
+    host === "localhost" ||
+    host.startsWith("127.") ||
+    host.startsWith("10.") ||
+    host.startsWith("192.168.") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".local")
+  ) {
+    return c.text("Disallowed host", 403);
+  }
+
+  const cacheKey = new Request(
+    `https://cache.senseocracy.internal/img/v1/${encodeURIComponent(target.toString())}`
+  );
+  try {
+    const cache = (caches as unknown as { default?: Cache }).default;
+    const hit = cache ? await cache.match(cacheKey) : null;
+    if (hit) return hit;
+
+    const upstream = await fetch(target.toString(), {
+      headers: {
+        "User-Agent": "SenseocracyCivicApp/1.0 (https://senseocracy.cuelayer.workers.dev)",
+        Accept: "image/avif,image/webp,image/jpeg,image/png,image/*;q=0.8",
+      },
+      cf: { cacheEverything: true, cacheTtl: 604800 },
+    } as RequestInit);
+
+    if (!upstream.ok) {
+      return c.text("Upstream image unavailable", 502);
+    }
+    const contentType = upstream.headers.get("content-type") || "image/jpeg";
+    if (!contentType.toLowerCase().startsWith("image/")) {
+      return c.text("Not an image", 415);
+    }
+
+    const body = await upstream.arrayBuffer();
+    const response = new Response(body, {
+      status: 200,
+      headers: {
+        "Content-Type": contentType,
+        "Cache-Control": "public, max-age=604800, s-maxage=604800, immutable",
+      },
+    });
+    if (cache) {
+      c.executionCtx.waitUntil(cache.put(cacheKey, response.clone()).catch(() => {}));
+    }
+    return response;
+  } catch {
+    return c.text("Image proxy error", 502);
+  }
+});
+
+async function computeHealthStats(db: D1Database): Promise<HealthStats> {
   const [counts, tightest, treasuryRow] = await Promise.all([
     db
       .prepare(
@@ -762,7 +903,7 @@ app.get("/api/health", async (c) => {
       .first<{ value_json: string }>(),
   ]);
 
-  const payload: HealthStats = {
+  return {
     ok: true,
     totalContests: counts?.total_contests ?? 0,
     totalLegislators: counts?.total_legislators ?? 0,
@@ -784,14 +925,9 @@ app.get("/api/health", async (c) => {
       : null,
     treasury: treasuryRow ? (JSON.parse(treasuryRow.value_json) as TreasurySnapshot) : null,
   };
+}
 
-  return c.json(payload);
-});
-
-// Real 2026 Competitive Scouting Card Specimen for Screen 1
-app.get("/api/specimen", async (c) => {
-  const db = c.env.DB;
-  // Pick a real tight 2026/2024 U.S. House race that also has real FEC fundraising + PAC ad spend!
+async function computeSpecimen(db: D1Database, ai: Ai): Promise<ScoutingSpecimen | null> {
   const row = await db
     .prepare(
       `SELECT
@@ -824,16 +960,12 @@ app.get("/api/specimen", async (c) => {
       pac_oppose_spend: number;
     }>();
 
-  if (!row) {
-    return c.json({ specimen: null });
-  }
+  if (!row) return null;
 
   const last = lastNameToken(row.winner_name);
   const [att, bloc, workCnt, thRow] = await Promise.all([
     db
-      .prepare(
-        `SELECT * FROM civic_member_attendance WHERE state = ? AND chamber = 'house'`
-      )
+      .prepare(`SELECT * FROM civic_member_attendance WHERE state = ? AND chamber = 'house'`)
       .bind(row.state)
       .all<AttendanceRow>(),
     db
@@ -874,7 +1006,7 @@ app.get("/api/specimen", async (c) => {
     portraitRow?.photo_url ||
     (bioguideId ? `https://unitedstates.github.io/images/congress/450x550/${bioguideId}.jpg` : null);
 
-  const enriched = await enrichCandidatePublicRecord(db, c.env.AI, {
+  const enriched = await enrichCandidatePublicRecord(db, ai, {
     candidateName: row.winner_name,
     state: row.state,
     officeType: "us_house",
@@ -884,7 +1016,7 @@ app.get("/api/specimen", async (c) => {
     bioguideId: portraitRow?.bioguide_id || bioguideId,
   });
 
-  const specimen: ScoutingSpecimen = {
+  return {
     officeKey: row.office_key,
     jurisdictionName: row.jurisdiction_name,
     state: row.state,
@@ -908,13 +1040,108 @@ app.get("/api/specimen", async (c) => {
     workLogCount: workCnt?.n ?? 0,
     weeklyTownHallPledged: Boolean(thRow?.weekly_town_hall_pledged),
   };
+}
 
-  return c.json({ specimen });
+// Single fast edge-cached bootstrap endpoint for Front Page (replaces 3 separate uncached DB hits!)
+app.get("/api/front-page", async (c) => {
+  const cacheUrl = "https://cache.senseocracy.internal/front-page/v2";
+  const cached = await edgeGetJson<FrontPageBootstrap>(cacheUrl);
+  if (cached) {
+    c.header("Cache-Control", "public, max-age=120, s-maxage=300, stale-while-revalidate=3600");
+    return c.json(cached);
+  }
+
+  const db = c.env.DB;
+  const [health, specimen, tightRes] = await Promise.all([
+    computeHealthStats(db),
+    computeSpecimen(db, c.env.AI),
+    db
+      .prepare(
+        `SELECT c.office_key, c.tier, c.office_type, c.state, c.jurisdiction_name, c.office_label,
+                c.election_year, c.winner_name, c.winner_party, c.runner_up_name,
+                c.margin_votes, c.margin_pct, c.total_votes,
+                COALESCE(p.bloc_count, 0) AS verified_bloc_count,
+                COALESCE(cm.commit_count, 0) AS commitment_count
+         FROM civic_contests c
+         LEFT JOIN (SELECT office_key, COUNT(DISTINCT voter_hash) AS bloc_count FROM verified_pledges GROUP BY office_key) p
+           ON p.office_key = c.office_key
+         LEFT JOIN (SELECT office_key, COUNT(*) AS commit_count FROM candidate_commitments WHERE status = 'publicly_committed' GROUP BY office_key) cm
+           ON cm.office_key = c.office_key
+         WHERE c.margin_votes > 0 AND c.runner_up_name IS NOT NULL AND c.total_votes >= 200
+         ORDER BY c.margin_votes ASC
+         LIMIT 5`
+      )
+      .all<Record<string, unknown>>(),
+  ]);
+
+  const tightRaces: RadarRow[] = (tightRes.results || []).map((r) => {
+    const margin = Number(r.margin_votes) || 0;
+    const bloc = Number(r.verified_bloc_count) || 0;
+    const { thresholdPct, status } = computeStatus(bloc, margin);
+    return {
+      officeKey: String(r.office_key),
+      tier: r.tier as Tier,
+      officeType: r.office_type as OfficeType,
+      state: String(r.state),
+      jurisdictionName: String(r.jurisdiction_name),
+      officeLabel: String(r.office_label),
+      electionYear: Number(r.election_year),
+      winnerName: String(r.winner_name),
+      winnerParty: (r.winner_party as string | null) ?? null,
+      runnerUpName: (r.runner_up_name as string | null) ?? null,
+      marginVotes: margin,
+      marginPct: r.margin_pct != null ? Number(r.margin_pct) : null,
+      totalVotes: r.total_votes != null ? Number(r.total_votes) : null,
+      verifiedBlocCount: bloc,
+      thresholdPct: thresholdPct ?? 0,
+      commitmentCount: Number(r.commitment_count) || 0,
+      status: status === "margin_pending" ? "building" : status,
+    };
+  });
+
+  const payload: FrontPageBootstrap = { health, specimen, tightRaces };
+  edgePutJson(cacheUrl, payload, 300, (p) => c.executionCtx.waitUntil(p));
+  c.header("Cache-Control", "public, max-age=120, s-maxage=300, stale-while-revalidate=3600");
+  return c.json(payload);
+});
+
+app.get("/api/health", async (c) => {
+  const cacheUrl = "https://cache.senseocracy.internal/health/v1";
+  const cached = await edgeGetJson<HealthStats>(cacheUrl);
+  if (cached) {
+    c.header("Cache-Control", "public, max-age=60, s-maxage=180, stale-while-revalidate=1800");
+    return c.json(cached);
+  }
+  const payload = await computeHealthStats(c.env.DB);
+  edgePutJson(cacheUrl, payload, 180, (p) => c.executionCtx.waitUntil(p));
+  c.header("Cache-Control", "public, max-age=60, s-maxage=180, stale-while-revalidate=1800");
+  return c.json(payload);
+});
+
+// Real 2026 Competitive Scouting Card Specimen for Screen 1
+app.get("/api/specimen", async (c) => {
+  const cacheUrl = "https://cache.senseocracy.internal/specimen/v2";
+  const cached = await edgeGetJson<{ specimen: ScoutingSpecimen | null }>(cacheUrl);
+  if (cached) {
+    c.header("Cache-Control", "public, max-age=120, s-maxage=300, stale-while-revalidate=3600");
+    return c.json(cached);
+  }
+  const specimen = await computeSpecimen(c.env.DB, c.env.AI);
+  const out = { specimen };
+  edgePutJson(cacheUrl, out, 300, (p) => c.executionCtx.waitUntil(p));
+  c.header("Cache-Control", "public, max-age=120, s-maxage=300, stale-while-revalidate=3600");
+  return c.json(out);
 });
 
 app.post("/api/power-map", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as { address?: string } | null;
+  const body = (await c.req.json().catch(() => null)) as {
+    address?: string;
+    includeDeck?: boolean;
+    fresh?: boolean;
+  } | null;
   const address = body?.address?.trim();
+  const includeDeck = body?.includeDeck !== false;
+  const fresh = Boolean(body?.fresh);
   if (!address || address.length < 5) {
     return c.json(
       { error: "Enter a full U.S. street address (e.g., 410 Terry Ave N, Seattle, WA 98109)." },
@@ -922,9 +1149,21 @@ app.post("/api/power-map", async (c) => {
     );
   }
 
+  const normAddrKey = address.toLowerCase().replace(/\s+/g, " ");
+  const pmCacheUrl = `https://cache.senseocracy.internal/power-map/v2/${
+    includeDeck ? "with-deck" : "basic"
+  }/${encodeURIComponent(normAddrKey)}`;
+
+  if (!fresh) {
+    const cachedPm = await edgeGetJson<PowerMapResponse>(pmCacheUrl);
+    if (cachedPm) {
+      return c.json(cachedPm);
+    }
+  }
+
   let location: GeocodedLocation | null;
   try {
-    location = await geocodeAddress(address);
+    location = await geocodeAddress(address, (p) => c.executionCtx.waitUntil(p));
   } catch (err) {
     console.error(JSON.stringify({ event: "geocode_error", error: String(err) }));
     return c.json(
@@ -1538,14 +1777,18 @@ app.post("/api/power-map", async (c) => {
     verifiedCount: f.verified_count,
   }));
 
+  const cards = includeDeck ? await buildSwipeDeck(db, offices, st) : undefined;
+
   const response: PowerMapResponse = {
     location,
     offices,
     voterLinks,
     treasury: treasuryRow ? (JSON.parse(treasuryRow.value_json) as TreasurySnapshot) : null,
     fogPoints,
+    ...(cards ? { cards } : {}),
   };
 
+  edgePutJson(pmCacheUrl, response, 180, (p) => c.executionCtx.waitUntil(p));
   return c.json(response);
 });
 
@@ -2872,19 +3115,13 @@ app.get("/api/fog", async (c) => {
 });
 
 // Build instant zero-latency Tinder-style swipe deck for all offices on a user's street
-app.post("/api/deck", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
-    offices?: PowerStackOffice[];
-    state?: string;
-  } | null;
+async function buildSwipeDeck(
+  db: D1Database,
+  offices: PowerStackOffice[],
+  state: string
+): Promise<DeckCandidateCard[]> {
+  if (!offices.length || !state) return [];
 
-  const offices = body?.offices || [];
-  const state = (body?.state || offices[0]?.state || "").toUpperCase();
-  if (!offices.length || !state) {
-    return c.json({ cards: [] as DeckCandidateCard[] });
-  }
-
-  const db = c.env.DB;
   const officeKeys = offices.map((o) => o.officeKey);
   const placeholders = officeKeys.map(() => "?").join(",");
 
@@ -3291,6 +3528,17 @@ app.post("/api/deck", async (c) => {
     });
   }
 
+  return cards;
+}
+
+app.post("/api/deck", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as {
+    offices?: PowerStackOffice[];
+    state?: string;
+  } | null;
+  const offices = body?.offices || [];
+  const state = (body?.state || offices[0]?.state || "").toUpperCase();
+  const cards = await buildSwipeDeck(c.env.DB, offices, state);
   return c.json({ cards });
 });
 

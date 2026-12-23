@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowRight, CheckCircle2, Loader2, Star, X } from "lucide-react";
 import type {
   DeckCandidateCard,
@@ -6,13 +6,7 @@ import type {
   RadarRow,
   ScoutingSpecimen,
 } from "../../shared/types";
-import {
-  fetchRadar,
-  fetchSpecimen,
-  formatNum,
-  formatUsdCompact,
-  OFFICE_TYPE_LABEL,
-} from "../lib/api";
+import { formatNum, formatUsdCompact, OFFICE_TYPE_LABEL } from "../lib/api";
 import { CandidateAvatar } from "./CandidateAvatar";
 import { getFirstName, InlineCandidateChat } from "./InlineCandidateChat";
 
@@ -21,6 +15,8 @@ interface AddressHeroProps {
   loading: boolean;
   error: string | null;
   health: HealthStats | null;
+  specimen: ScoutingSpecimen | null;
+  tightRaces: RadarRow[];
   onOpenRadar: () => void;
 }
 
@@ -38,27 +34,12 @@ export function AddressHero({
   loading,
   error,
   health,
+  specimen,
+  tightRaces,
   onOpenRadar,
 }: AddressHeroProps) {
   const [input, setInput] = useState("");
-  const [tightRaces, setTightRaces] = useState<RadarRow[]>([]);
-  const [specimen, setSpecimen] = useState<ScoutingSpecimen | null>(null);
   const [previewChoice, setPreviewChoice] = useState<"draft" | "pass" | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    Promise.all([
-      fetchRadar({ sort: "tightest", limit: 5 }).catch(() => ({ rows: [] as RadarRow[] })),
-      fetchSpecimen().catch(() => ({ specimen: null as ScoutingSpecimen | null })),
-    ]).then(([radarRes, specRes]) => {
-      if (!active) return;
-      setTightRaces(radarRes.rows);
-      setSpecimen(specRes.specimen);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -115,17 +96,17 @@ export function AddressHero({
     <div className="neo-patriotic-bg">
       <div className="mx-auto max-w-6xl px-4 sm:px-8">
         {/* HERO: Neo-Modern Gamified Red, White & Blue Front Page */}
-        <section className="grid gap-10 pt-8 pb-14 lg:grid-cols-12 lg:items-start lg:gap-10 lg:pt-12 lg:pb-18">
+        <section className="grid gap-8 pt-5 pb-12 sm:pt-8 lg:grid-cols-12 lg:items-start lg:gap-10 lg:pt-12 lg:pb-18">
           {/* Left Column: Simple Hook + Street Input */}
           <div className="lg:col-span-6 lg:pt-4">
-            <div className="inline-flex items-center gap-2 rounded-full bg-white border-2 border-[#DCE4F0] px-3.5 py-1.5 shadow-sm">
+            <div className="inline-flex items-center gap-2 rounded-full bg-white border-2 border-[#DCE4F0] px-3 py-1 shadow-sm">
               <span className="flex h-2 w-2 rounded-full bg-[#E11D48]" />
-              <span className="font-mono-num text-[11px] font-bold uppercase tracking-[0.12em] text-[#0B1F3A]">
+              <span className="font-mono-num text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.12em] text-[#0B1F3A]">
                 Local · State · Federal · Official Public Records
               </span>
             </div>
 
-            <h1 className="mt-5 font-display text-[2.45rem] font-extrabold leading-[1.03] tracking-[-0.035em] text-[#0B1F3A] sm:text-[3.2rem] lg:text-[3.55rem]">
+            <h1 className="mt-4 font-display text-[2.15rem] font-extrabold leading-[1.03] tracking-[-0.035em] text-[#0B1F3A] sm:text-[3.2rem] lg:text-[3.55rem]">
               Swipe your ballot.
               <br />
               <span className="text-[#2563EB]">Talk to AI candidates.</span>

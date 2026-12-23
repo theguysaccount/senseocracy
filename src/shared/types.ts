@@ -130,6 +130,13 @@ export interface PowerMapResponse {
   voterLinks: VoterLinks | null;
   treasury: TreasurySnapshot | null;
   fogPoints: FogPoint[];
+  cards?: DeckCandidateCard[];
+}
+
+export interface FrontPageBootstrap {
+  health: HealthStats;
+  specimen: ScoutingSpecimen | null;
+  tightRaces: RadarRow[];
 }
 
 export interface DeckCandidateCard {

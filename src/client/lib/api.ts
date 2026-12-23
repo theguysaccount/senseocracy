@@ -2,6 +2,7 @@ import type {
   ChatMessage,
   DeckCandidateCard,
   FogPoint,
+  FrontPageBootstrap,
   HealthStats,
   OfficeDetailResponse,
   OfficeType,
@@ -81,14 +82,18 @@ export function fetchHealth(): Promise<HealthStats> {
   return apiFetch<HealthStats>("/api/health");
 }
 
+export function fetchFrontPage(): Promise<FrontPageBootstrap> {
+  return apiFetch<FrontPageBootstrap>("/api/front-page");
+}
+
 export function fetchSpecimen(): Promise<{ specimen: ScoutingSpecimen | null }> {
   return apiFetch<{ specimen: ScoutingSpecimen | null }>("/api/specimen");
 }
 
-export function lookupPowerMap(address: string): Promise<PowerMapResponse> {
+export function lookupPowerMap(address: string, fresh = false): Promise<PowerMapResponse> {
   return apiFetch<PowerMapResponse>("/api/power-map", {
     method: "POST",
-    body: JSON.stringify({ address }),
+    body: JSON.stringify({ address, includeDeck: true, fresh }),
   });
 }
 

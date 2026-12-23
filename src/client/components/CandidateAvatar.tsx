@@ -41,7 +41,12 @@ export function CandidateAvatar({
     setImgFailed(false);
   }, [photoUrl]);
 
-  const showImg = Boolean(photoUrl && !imgFailed && !isSeatOnly);
+  const resolvedSrc =
+    photoUrl && /^https?:\/\//i.test(photoUrl)
+      ? `/api/img?u=${encodeURIComponent(photoUrl)}`
+      : photoUrl || null;
+
+  const showImg = Boolean(resolvedSrc && !imgFailed && !isSeatOnly);
 
   if (variant === "hero") {
     return (
@@ -55,14 +60,17 @@ export function CandidateAvatar({
           <>
             {/* Blurred ambient background fill so narrow official portraits never leave harsh sidebars */}
             <img
-              src={photoUrl!}
+              src={resolvedSrc!}
               alt=""
               aria-hidden="true"
               className="absolute inset-0 h-full w-full scale-110 object-cover object-top opacity-45 blur-xl"
             />
             <img
-              src={photoUrl!}
+              src={resolvedSrc!}
               alt={name}
+              loading="eager"
+              decoding="async"
+              fetchPriority="high"
               onError={() => setImgFailed(true)}
               className="absolute inset-0 z-10 h-full w-full object-cover object-[50%_18%]"
             />
@@ -92,8 +100,10 @@ export function CandidateAvatar({
       >
         {showImg ? (
           <img
-            src={photoUrl!}
+            src={resolvedSrc!}
             alt={name}
+            loading="eager"
+            decoding="async"
             onError={() => setImgFailed(true)}
             className="h-full w-full object-cover object-[50%_18%]"
           />
